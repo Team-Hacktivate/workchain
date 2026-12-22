@@ -34,8 +34,11 @@ async function readChatStore(): Promise<ChatStore> {
       if (res.ok) {
         const data = await res.json();
         if (typeof data.result === "string") {
-          const parsed = JSON.parse(data.result);
-          if (parsed && typeof parsed === "object") return parsed;
+          let parsed: unknown = JSON.parse(data.result);
+          if (typeof parsed === "string") parsed = JSON.parse(parsed);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return parsed as ChatStore;
+          }
         }
       }
     } catch {
@@ -55,13 +58,13 @@ async function readChatStore(): Promise<ChatStore> {
 
 async function writeChatStore(store: ChatStore) {
   if (REDIS_URL && REDIS_TOKEN) {
-    await fetch(`${REDIS_URL.replace(/\/$/, "")}/set/${REDIS_KEY}`, {
+    await fetch(REDIS_URL.replace(/\/$/, ""), {
       method: "POST",
       headers: {
         Authorization: `Bearer ${REDIS_TOKEN}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(JSON.stringify(store)),
+      body: JSON.stringify(["SET", REDIS_KEY, JSON.stringify(store)]),
     });
   }
   try {

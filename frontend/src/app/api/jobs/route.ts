@@ -86,7 +86,8 @@ async function readJobs(): Promise<JobListing[]> {
       if (res.ok) {
         const data = await res.json();
         if (typeof data.result === "string") {
-          const parsed = JSON.parse(data.result);
+          let parsed: unknown = JSON.parse(data.result);
+          if (typeof parsed === "string") parsed = JSON.parse(parsed);
           if (Array.isArray(parsed)) return parsed;
         }
       }
@@ -107,13 +108,13 @@ async function readJobs(): Promise<JobListing[]> {
 
 async function writeJobs(jobs: JobListing[]) {
   if (REDIS_URL && REDIS_TOKEN) {
-    await fetch(`${REDIS_URL.replace(/\/$/, "")}/set/${REDIS_KEY}`, {
+    await fetch(REDIS_URL.replace(/\/$/, ""), {
       method: "POST",
       headers: {
         Authorization: `Bearer ${REDIS_TOKEN}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(JSON.stringify(jobs)),
+      body: JSON.stringify(["SET", REDIS_KEY, JSON.stringify(jobs)]),
     });
   }
   try {
