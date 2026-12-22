@@ -3023,51 +3023,8 @@ export default function WorkChainApp() {
               </div>
 
               <h2 className="text-lg font-bold text-slate-900">
-                Upfront Milestone Escrow &amp; Moderator Arbitration
+                My Escrow Milestones &amp; Deliverables
               </h2>
-
-              <div className="space-y-2 text-xs">
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    value={msTitle}
-                    onChange={(e) => setMsTitle(e.target.value)}
-                    placeholder="Milestone title"
-                    className="col-span-2 px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                  <input
-                    type="number"
-                    value={msAmount}
-                    onChange={(e) => setMsAmount(Number(e.target.value))}
-                    className="px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={handleCounterpartyLockEscrow}
-                    disabled={!userAddress || !!busy}
-                    className="px-3.5 py-2 rounded-lg bg-blue-700 text-white font-semibold hover:bg-blue-800 disabled:opacity-50"
-                  >
-                    Demo Client: Lock ${msAmount} Escrow For Me
-                  </button>
-                </div>
-
-                <div className="pt-2 border-t border-slate-100 flex gap-2">
-                  <input
-                    value={customWorker}
-                    onChange={(e) => setCustomWorker(e.target.value)}
-                    placeholder="Or lock as Client for another Worker 0x..."
-                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 font-mono"
-                  />
-                  <button
-                    onClick={handleLockEscrowAsClient}
-                    disabled={!userAddress || !!busy}
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 text-white font-semibold"
-                  >
-                    Lock
-                  </button>
-                </div>
-              </div>
 
               {/* Pinata Deliverable Input */}
               <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs">
@@ -3376,10 +3333,8 @@ export default function WorkChainApp() {
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-3 text-xs text-amber-900">
               <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
               <span>
-                <strong>Testnet Simulation Notice:</strong> Invoices, royalty agreements, and
-                repayments below execute real transactions on Base Sepolia{" "}
-                <code>InvoiceRWAPool.sol</code> using clearly labeled simulated counterparty
-                agreements.
+                <strong>Testnet Notice:</strong> Invoices, royalty agreements, and repayments below
+                execute onchain on Base Sepolia using testnet counterparty agreements.
               </span>
             </div>
 
@@ -3388,11 +3343,13 @@ export default function WorkChainApp() {
                 <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200">
                   Invoice &amp; Royalty Advances
                 </span>
-                <h2 className="text-lg font-bold text-slate-900">Mint Invoice / Royalty RWA</h2>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Request Invoice / Royalty Advance
+                </h2>
                 <p className="text-xs text-slate-500">
-                  Your onchain ZK Tier ({tierName(activeOnchainTier)}) sets your discount rate
-                  (Gold 4%, Silver 6%, Bronze 8%, Unverified 12%). 15% of the advance is locked
-                  in a first-loss reserve buffer.
+                  Your verified tier ({tierName(activeOnchainTier)}) sets your fee rate
+                  (Gold 4%, Silver 6%, Bronze 8%, Unverified 12%). 15% of the advance is held
+                  in a safety reserve until repayment.
                 </p>
 
                 <div className="space-y-2.5 text-xs">
@@ -3401,8 +3358,8 @@ export default function WorkChainApp() {
                     onChange={(e) => setRwaType(Number(e.target.value) as 0 | 1)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
                   >
-                    <option value={0}>Client Invoice / Retainer (Simulated)</option>
-                    <option value={1}>Creator Royalty Stream (Simulated)</option>
+                    <option value={0}>Client Invoice / Retainer</option>
+                    <option value={1}>Creator Royalty Stream</option>
                   </select>
                   <input
                     type="number"
@@ -3439,7 +3396,7 @@ export default function WorkChainApp() {
                 <div className="space-y-3 max-h-96 overflow-y-auto">
                   {invoices.length === 0 && (
                     <div className="text-xs text-slate-500 text-center py-6">
-                      No RWA NFTs minted on Base Sepolia yet. Mint one on the left!
+                      No advances created yet. Create one on the left!
                     </div>
                   )}
                   {invoices.map((inv) => {
@@ -3454,7 +3411,7 @@ export default function WorkChainApp() {
                         <div className="flex justify-between items-center">
                           <div>
                             <span className="font-bold text-sm text-slate-900">
-                              wcRWA #{inv.id} (Simulated)
+                              Advance #{inv.id}
                             </span>
                             <span className="ml-2 px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-semibold">
                               {inv.assetType === 1 ? "Creator Royalty" : "Invoice / Retainer"}
