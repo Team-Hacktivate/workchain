@@ -227,13 +227,13 @@ export async function POST(req: NextRequest) {
         await sendEmail({
           to: email,
           subject: "Welcome to WorkChain!",
-          text: `Welcome to WorkChain! Your Base Sepolia wallet (${address}) is ready. Open WorkChain: https://workchain-six.vercel.app/app`,
+          text: `Welcome to WorkChain! Your Base Sepolia wallet (${address}) is ready. Open WorkChain: https://www.useworkchain.online/app`,
           html: `
             <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;color:#0f172a;">
               <div style="font-weight:800;font-size:18px;margin-bottom:12px;">WorkChain</div>
               <div style="font-size:15px;font-weight:700;margin-bottom:8px;">Welcome aboard!</div>
               <p style="font-size:14px;line-height:1.6;color:#334155;margin:0 0 18px;">Your Base Sepolia wallet (${address}) is ready. You can now verify your skills, apply to open jobs, hire talent with upfront escrow, or support creators directly.</p>
-              <a href="https://workchain-six.vercel.app/app" style="display:inline-block;padding:10px 18px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Open WorkChain App</a>
+              <a href="https://www.useworkchain.online/app" style="display:inline-block;padding:10px 18px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Open WorkChain App</a>
             </div>
           `,
         }).catch(() => {});
@@ -287,14 +287,14 @@ export async function POST(req: NextRequest) {
           <p style="font-size:14px;line-height:1.6;color:#334155;margin:0 0 18px;">${message
             .replace(/</g, "&lt;")
             .replace(/\n/g, "<br/>")}</p>
-          <a href="https://workchain-six.vercel.app/app" style="display:inline-block;padding:10px 18px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Open WorkChain App</a>
+          <a href="https://www.useworkchain.online/app" style="display:inline-block;padding:10px 18px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Open WorkChain App</a>
         </div>
       `;
 
       const result = await sendEmail({
         to: toEmail,
         subject,
-        text: `${subject}\n\n${message}\n\nOpen WorkChain: https://workchain-six.vercel.app/app`,
+        text: `${subject}\n\n${message}\n\nOpen WorkChain: https://www.useworkchain.online/app`,
         html,
       });
 
