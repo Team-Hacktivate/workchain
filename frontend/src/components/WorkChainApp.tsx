@@ -146,7 +146,8 @@ export default function WorkChainApp() {
   const { ready, authenticated, user, login, logout, getAccessToken } = usePrivy();
   const { wallets } = useWallets();
 
-  const [roleMode, setRoleMode] = useState<"worker" | "client">("worker");
+  const [roleMode, setRoleMode] = useState<"worker" | "client" | "admin">("worker");
+  const [isAdmin, setIsAdmin] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>("onboard");
   const [clientTab, setClientTab] = useState<"talent" | "hire" | "invest" | "support">("talent");
   const [busy, setBusy] = useState<string | null>(null);
@@ -186,6 +187,63 @@ export default function WorkChainApp() {
   const [chatInput, setChatInput] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
 
+  const notifyUser = (toAddress: string, subject: string, message: string) => {
+    if (!toAddress || !authenticated) return;
+    authFetch("/api/notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "send", toAddress, subject, message }),
+    }).catch(() => {});
+  };
+
+  const handleAdminResolveDispute = async (milestoneId: number, releaseToWorker: boolean) => {
+    setBusy(
+      releaseToWorker
+        ? `Admin resolving #${milestoneId}: releasing to worker...`
+        : `Admin resolving #${milestoneId}: refunding client...`
+    );
+    setStatusBanner(null);
+    try {
+      const res = await authFetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resolveDispute", milestoneId, releaseToWorker }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Admin action failed");
+      await refreshChainData();
+      const target = milestones.find((m) => m.id === milestoneId);
+      if (target) {
+        notifyUser(
+          target.worker,
+          `Dispute Resolved on #${milestoneId}`,
+          releaseToWorker
+            ? `Moderator released $${target.amountUsdc} USDC to your wallet for "${target.title}".`
+            : `Moderator refunded $${target.amountUsdc} USDC to the client for "${target.title}".`
+        );
+        notifyUser(
+          target.client,
+          `Dispute Resolved on #${milestoneId}`,
+          releaseToWorker
+            ? `Moderator released $${target.amountUsdc} USDC to the worker for "${target.title}".`
+            : `Moderator refunded $${target.amountUsdc} USDC to your wallet for "${target.title}".`
+        );
+      }
+      setStatusBanner({
+        type: "ok",
+        text: `Dispute #${milestoneId} resolved (${releaseToWorker ? "Paid Worker" : "Refunded Client"})!`,
+        txHash: data.txHash,
+      });
+    } catch (err: unknown) {
+      setStatusBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Admin resolution failed",
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   useEffect(() => {
     if (!openChatId) return;
     const poll = setInterval(async () => {
@@ -211,6 +269,26 @@ export default function WorkChainApp() {
   }, [wallets]);
 
   const userAddress = (activeWallet?.address as Address | undefined) || undefined;
+
+  useEffect(() => {
+    if (!authenticated || !userAddress) {
+      setIsAdmin(false);
+      return;
+    }
+    const email = user?.email?.address || user?.google?.email;
+    if (email) {
+      authFetch("/api/notify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "register", address: userAddress, email }),
+      }).catch(() => {});
+    }
+    authFetch("/api/admin")
+      .then((r) => r.json())
+      .then((d) => setIsAdmin(Boolean(d?.isAdmin)))
+      .catch(() => setIsAdmin(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authenticated, userAddress, user?.email?.address, user?.google?.email]);
 
   const publicClient = useMemo(
     () =>
@@ -822,6 +900,14 @@ export default function WorkChainApp() {
       await publicClient.waitForTransactionReceipt({ hash: txHash });
       setSelectedFile(null);
       await refreshChainData();
+      const targetMs = milestones.find((m) => m.id === milestoneId);
+      if (targetMs) {
+        notifyUser(
+          targetMs.client,
+          `Work Submitted on #${milestoneId}: ${targetMs.title}`,
+          `Your worker submitted a deliverable for "${targetMs.title}" ($${targetMs.amountUsdc} USDC). Review it on WorkChain to approve & release payment.`
+        );
+      }
       setStatusBanner({
         type: "ok",
         text: "Deliverable uploaded & submitted!",
@@ -855,6 +941,23 @@ export default function WorkChainApp() {
       });
       await publicClient.waitForTransactionReceipt({ hash: txHash });
       await refreshChainData();
+      const targetMs = milestones.find((m) => m.id === milestoneId);
+      notifyUser(
+        "ADMIN",
+        `Dispute Raised on Milestone #${milestoneId}`,
+        `A dispute was raised on milestone #${milestoneId}${targetMs ? ` ("${targetMs.title}", $${targetMs.amountUsdc} USDC)` : ""}. Open the Admin tab on WorkChain to review and resolve.`
+      );
+      if (targetMs) {
+        const counterparty =
+          userAddress?.toLowerCase() === targetMs.client.toLowerCase()
+            ? targetMs.worker
+            : targetMs.client;
+        notifyUser(
+          counterparty,
+          `Dispute Raised on #${milestoneId}`,
+          `A dispute was raised on "${targetMs.title}" ($${targetMs.amountUsdc} USDC). A moderator will review the milestone.`
+        );
+      }
       setStatusBanner({
         type: "ok",
         text: `Milestone #${milestoneId} marked Disputed on Base Sepolia.`,
@@ -895,6 +998,11 @@ export default function WorkChainApp() {
         txHash = data.txHash;
       }
       await refreshChainData();
+      notifyUser(
+        m.worker,
+        `Payment Released: $${m.amountUsdc} USDC`,
+        `Your client approved "${m.title}" (#${m.id}) and released $${m.amountUsdc} USDC to your wallet.`
+      );
       setStatusBanner({
         type: "ok",
         text: `Milestone #${m.id} approved & $${m.amountUsdc} USDC released!`,
@@ -1011,6 +1119,11 @@ export default function WorkChainApp() {
       });
       await publicClient.waitForTransactionReceipt({ hash: txHash });
       await refreshChainData();
+      notifyUser(
+        tipRecipient,
+        `New ${tipIsSub ? "Subscription" : "Tip"} Received: $${tipAmount} USDC`,
+        `${shortAddr(userAddress || "")} sent you $${tipAmount} USDC on WorkChain! Note: "${tipMemo}"`
+      );
       setOnchainReceipts((prev) => {
         if (prev.some((r) => r.txHash === txHash)) return prev;
         return [
@@ -1560,6 +1673,18 @@ export default function WorkChainApp() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setChats((prev) => ({ ...prev, [String(milestoneId)]: data.messages || [] }));
+      const targetMs = milestones.find((m) => m.id === milestoneId);
+      if (targetMs) {
+        const recipient =
+          userAddress.toLowerCase() === targetMs.client.toLowerCase()
+            ? targetMs.worker
+            : targetMs.client;
+        notifyUser(
+          recipient,
+          `New Message on #${milestoneId}: ${targetMs.title}`,
+          `New message on "${targetMs.title}": "${chatInput.trim()}"`
+        );
+      }
       setChatInput("");
     } catch (err: unknown) {
       setStatusBanner({
@@ -1623,6 +1748,14 @@ export default function WorkChainApp() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setJobs(data.jobs);
+      const appliedJob = jobs.find((j) => j.id === jobId);
+      if (appliedJob) {
+        notifyUser(
+          appliedJob.clientAddress,
+          `New Applicant for "${appliedJob.title}"`,
+          `A verified worker (${shortAddr(userAddress)}) applied to your $${appliedJob.budgetUsdc} USDC job "${appliedJob.title}". Note: "${applyNote}"`
+        );
+      }
       setStatusBanner({ type: "ok", text: "Application submitted! Client can now hire & lock escrow." });
     } catch (err: unknown) {
       setStatusBanner({
@@ -1759,6 +1892,11 @@ export default function WorkChainApp() {
         body: JSON.stringify({ action: "markHired", jobId: job.id, clientAddress: userAddress }),
       });
       await refreshChainData();
+      notifyUser(
+        workerAddr,
+        `You Were Hired: "${job.title}" ($${job.budgetUsdc} USDC)`,
+        `A client hired you for "${job.title}" and locked $${job.budgetUsdc} USDC in escrow on Base Sepolia. Open Work & Tips to start!`
+      );
       setStatusBanner({
         type: "ok",
         text: `Hired ${shortAddr(workerAddr)} & locked $${job.budgetUsdc} USDC in escrow!`,
@@ -1905,7 +2043,11 @@ export default function WorkChainApp() {
           </Link>
 
           {/* Role Switcher */}
-          <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold">
+          <div
+            className={`grid ${
+              isAdmin ? "grid-cols-3" : "grid-cols-2"
+            } p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold`}
+          >
             <button
               type="button"
               onClick={() => setRoleMode("worker")}
@@ -1928,10 +2070,28 @@ export default function WorkChainApp() {
             >
               Client
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setRoleMode("admin")}
+                className={`py-1.5 rounded-lg transition ${
+                  roleMode === "admin"
+                    ? "bg-white text-rose-700 shadow-xs"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                Admin
+              </button>
+            )}
           </div>
 
           <nav className="space-y-1">
-            {roleMode === "worker"
+            {roleMode === "admin" ? (
+              <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold flex items-center gap-2">
+                <Gavel className="w-4 h-4 text-rose-700" />
+                <span>Moderator Console</span>
+              </div>
+            ) : roleMode === "worker"
               ? tabs.map((t) => {
                   const active = activeTab === t.key;
                   return (
@@ -2133,6 +2293,100 @@ export default function WorkChainApp() {
 
         {/* Main Content */}
         <main className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-5 flex-1 space-y-6">
+          {/* ==================== ADMIN / MODERATOR MODE ==================== */}
+          {roleMode === "admin" && isAdmin && (
+            <div className="space-y-6">
+              <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                      Moderator Arbitration
+                    </span>
+                    <h2 className="text-lg font-bold text-slate-900 mt-1">
+                      Disputed Milestones ({milestones.filter((m) => m.status === "Disputed").length})
+                    </h2>
+                  </div>
+                </div>
+
+                {milestones.filter((m) => m.status === "Disputed").length === 0 ? (
+                  <div className="p-6 rounded-lg bg-slate-50 border border-dashed border-slate-300 text-center text-xs text-slate-500">
+                    No active disputes right now.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {milestones
+                      .filter((m) => m.status === "Disputed")
+                      .map((m) => (
+                        <div
+                          key={m.id}
+                          className="p-4 rounded-xl bg-rose-50/50 border border-rose-200 space-y-2 text-xs"
+                        >
+                          <div className="flex justify-between items-center">
+                            <span className="font-bold text-slate-900">
+                              #{m.id} · {m.title}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">
+                              Disputed · ${m.amountUsdc} USDC
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-600">
+                            Client: {shortAddr(m.client)} → Worker: {shortAddr(m.worker)}
+                          </div>
+                          {m.deliverableUri && (
+                            <div className="text-[11px] font-mono text-blue-700 truncate">
+                              Deliverable: {m.deliverableUri}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <button
+                              onClick={() => handleAdminResolveDispute(m.id, true)}
+                              disabled={!!busy}
+                              className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-semibold hover:bg-blue-800 disabled:opacity-50"
+                            >
+                              Release to Worker
+                            </button>
+                            <button
+                              onClick={() => handleAdminResolveDispute(m.id, false)}
+                              disabled={!!busy}
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-50"
+                            >
+                              Refund Client
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-3">
+                <h3 className="text-base font-bold text-slate-900">
+                  All Platform Milestones ({milestones.length})
+                </h3>
+                <div className="space-y-2 max-h-80 overflow-y-auto text-xs">
+                  {milestones.map((m) => (
+                    <div
+                      key={m.id}
+                      className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900">
+                          #{m.id} · {m.title}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500">
+                          {shortAddr(m.client)} → {shortAddr(m.worker)}
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-semibold">
+                        {m.status} · ${m.amountUsdc}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* ==================== CLIENT / INVESTOR MODE ==================== */}
           {roleMode === "client" && (
             <>
@@ -3736,8 +3990,7 @@ export default function WorkChainApp() {
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               Direct fiat {rampModal === "onramp" ? "deposits" : "bank payouts"} are{" "}
-              <strong>coming soon</strong> for mainnet launch (ChainShift 2026 runs strictly on
-              Base Sepolia testnet with zero real funds). Use the{" "}
+              <strong>coming soon</strong> for mainnet launch. Use the{" "}
               <strong>+1,000 MockUSDC Faucet</strong> to test all flows onchain right now!
             </p>
 

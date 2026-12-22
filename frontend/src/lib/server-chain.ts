@@ -67,6 +67,42 @@ export async function getAuthenticatedUserWallets(req: NextRequest): Promise<{
   return { userId: claims.userId, wallets };
 }
 
+export async function getAuthenticatedUserEmails(req: NextRequest): Promise<string[]> {
+  const claims = await verifyPrivyRequest(req);
+  const privy = getPrivyServerClient();
+  const user = await privy.getUser(claims.userId);
+  const emails: string[] = [];
+
+  if (user.email?.address) emails.push(user.email.address.toLowerCase());
+  if (user.google?.email) emails.push(user.google.email.toLowerCase());
+  for (const acc of user.linkedAccounts || []) {
+    if ("address" in acc && typeof acc.address === "string" && acc.address.includes("@")) {
+      emails.push(acc.address.toLowerCase());
+    }
+    if ("email" in acc && typeof acc.email === "string" && acc.email.includes("@")) {
+      emails.push(acc.email.toLowerCase());
+    }
+  }
+  return Array.from(new Set(emails));
+}
+
+export async function verifyAdminUser(req: NextRequest): Promise<string> {
+  const adminRaw = (process.env.ADMIN_EMAIL || "").trim();
+  if (!adminRaw) {
+    throw new Error("ADMIN_EMAIL is not configured on the server");
+  }
+  const allowed = adminRaw
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  const userEmails = await getAuthenticatedUserEmails(req);
+  const matched = userEmails.find((e) => allowed.includes(e));
+  if (!matched) {
+    throw new Error("Forbidden: admin access required");
+  }
+  return matched;
+}
+
 export async function verifyPrivyUserOwnsAddress(
   req: NextRequest,
   targetAddress: string
