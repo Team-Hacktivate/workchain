@@ -37,6 +37,7 @@ import {
   Building2,
   LogOut,
   PauseCircle,
+  MessageSquare,
 } from "lucide-react";
 import addresses from "@/contracts/addresses.json";
 import {
@@ -166,6 +167,42 @@ export default function WorkChainApp() {
   // Ramp Coming Soon Modal ("onramp" | "offramp" | null)
   const [rampModal, setRampModal] = useState<"onramp" | "offramp" | null>(null);
   const [dropClaimed, setDropClaimed] = useState(false);
+
+  // Client <-> Worker Milestone Chat
+  const [chats, setChats] = useState<
+    Record<
+      string,
+      Array<{
+        id: string;
+        milestoneId: number;
+        senderAddress: string;
+        role: "Client" | "Worker";
+        text: string;
+        sentAt: string;
+      }>
+    >
+  >({});
+  const [openChatId, setOpenChatId] = useState<number | null>(null);
+  const [chatInput, setChatInput] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
+
+  useEffect(() => {
+    if (!openChatId) return;
+    const poll = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/chat?milestoneId=${openChatId}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.messages)) {
+            setChats((prev) => ({ ...prev, [String(openChatId)]: data.messages }));
+          }
+        }
+      } catch {
+        // Ignore poll error
+      }
+    }, 5000);
+    return () => clearInterval(poll);
+  }, [openChatId]);
 
   // Choose Privy embedded wallet first, fallback to any connected wallet
   const activeWallet = useMemo(() => {
@@ -493,10 +530,10 @@ export default function WorkChainApp() {
         );
       }
 
-      // Read recent PaymentReceipt events on Base Sepolia
+      // Read recent PaymentReceipt events on Base Sepolia (keep <= 2000 blocks for public RPC limits)
       try {
         const latestBlock = await publicClient.getBlockNumber();
-        const fromBlock = latestBlock > BigInt(9000) ? latestBlock - BigInt(9000) : BigInt(0);
+        const fromBlock = latestBlock > BigInt(2000) ? latestBlock - BigInt(2000) : BigInt(0);
         const logs = await publicClient.getLogs({
           address: addresses.WorkPayRouter as Address,
           event: parseAbiItem(
@@ -519,6 +556,16 @@ export default function WorkChainApp() {
         setOnchainReceipts(parsedReceipts);
       } catch {
         // Ignore log range limits on public RPC
+      }
+
+      try {
+        const cRes = await fetch("/api/chat");
+        if (cRes.ok) {
+          const cData = await cRes.json();
+          if (cData.chats && typeof cData.chats === "object") setChats(cData.chats);
+        }
+      } catch {
+        // Ignore chat fetch error
       }
 
       try {
@@ -931,6 +978,10 @@ export default function WorkChainApp() {
       setStatusBanner({ type: "err", text: "Enter a valid creator 0x address" });
       return;
     }
+    if (userAddress && tipRecipient.toLowerCase() === userAddress.toLowerCase()) {
+      setStatusBanner({ type: "err", text: "You cannot send a tip to your own address" });
+      return;
+    }
     setBusy("Sending USDC tip/subscription from your wallet...");
     setStatusBanner(null);
     try {
@@ -960,6 +1011,20 @@ export default function WorkChainApp() {
       });
       await publicClient.waitForTransactionReceipt({ hash: txHash });
       await refreshChainData();
+      setOnchainReceipts((prev) => {
+        if (prev.some((r) => r.txHash === txHash)) return prev;
+        return [
+          {
+            txHash,
+            payer: userAddress || "",
+            recipient: tipRecipient,
+            amountUsdc: Number(tipAmount).toFixed(2),
+            paymentType: tipIsSub ? "SUBSCRIPTION" : "TIP",
+            memo: tipMemo,
+          },
+          ...prev,
+        ].slice(0, 12);
+      });
       setStatusBanner({
         type: "ok",
         text: `Sent $${tipAmount} USDC on Base Sepolia!`,
@@ -1479,6 +1544,33 @@ export default function WorkChainApp() {
     }
   };
 
+  const handleSendChatMessage = async (milestoneId: number) => {
+    if (!userAddress || !chatInput.trim() || chatBusy) return;
+    setChatBusy(true);
+    try {
+      const res = await authFetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          milestoneId,
+          senderAddress: userAddress,
+          text: chatInput.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setChats((prev) => ({ ...prev, [String(milestoneId)]: data.messages || [] }));
+      setChatInput("");
+    } catch (err: unknown) {
+      setStatusBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Could not send message",
+      });
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
   const handleCreateJob = async () => {
     if (!userAddress) return;
     const cat = PROFESSIONS[newJobCatIdx];
@@ -1994,39 +2086,50 @@ export default function WorkChainApp() {
           </div>
         </header>
 
-        {/* Live Transaction / Busy Banner */}
-        <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 pt-4 space-y-2">
-          {busy && (
-            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold flex items-center gap-2">
-              <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-              <span>{busy}</span>
-            </div>
-          )}
-          {statusBanner && (
-            <div
-              className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
-                statusBanner.type === "ok"
-                  ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-                  : statusBanner.type === "err"
-                  ? "bg-rose-50 border-rose-200 text-rose-900"
-                  : "bg-slate-100 border-slate-300 text-slate-800"
-              }`}
-            >
-              <span className="font-medium">{statusBanner.text}</span>
-              {statusBanner.txHash && (
-                <a
-                  href={`${BASESCAN_TX_URL}${statusBanner.txHash}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-mono font-bold underline inline-flex items-center gap-1"
+        {/* Floating Top-Right Notification Toast */}
+        {(busy || statusBanner) && (
+          <div className="fixed top-4 right-4 z-50 w-full max-w-md px-4 sm:px-0 space-y-2 pointer-events-none">
+            {busy && (
+              <div className="pointer-events-auto p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold flex items-center gap-2 shadow-lg">
+                <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                <span>{busy}</span>
+              </div>
+            )}
+            {statusBanner && (
+              <div
+                className={`pointer-events-auto p-3.5 rounded-xl border text-xs flex items-start justify-between gap-3 shadow-lg ${
+                  statusBanner.type === "ok"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : statusBanner.type === "err"
+                    ? "bg-rose-50 border-rose-200 text-rose-900"
+                    : "bg-slate-100 border-slate-300 text-slate-800"
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="font-medium">{statusBanner.text}</div>
+                  {statusBanner.txHash && (
+                    <a
+                      href={`${BASESCAN_TX_URL}${statusBanner.txHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono font-bold underline inline-flex items-center gap-1"
+                    >
+                      View on BaseScan ({shortAddr(statusBanner.txHash)})
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+                <button
+                  onClick={() => setStatusBanner(null)}
+                  className="shrink-0 text-slate-500 hover:text-slate-800 font-bold px-1"
+                  aria-label="Close notification"
                 >
-                  View on BaseScan ({shortAddr(statusBanner.txHash)})
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              )}
-            </div>
-          )}
-        </div>
+                  ×
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Main Content */}
         <main className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-5 flex-1 space-y-6">
@@ -2360,6 +2463,72 @@ export default function WorkChainApp() {
                                     )}
                                   </div>
                                 )}
+                                <div className="pt-1.5 border-t border-slate-200/70">
+                                  <button
+                                    onClick={() =>
+                                      setOpenChatId(openChatId === m.id ? null : m.id)
+                                    }
+                                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 hover:text-blue-900"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    {openChatId === m.id
+                                      ? "Hide Chat"
+                                      : `Chat with Worker (${(chats[String(m.id)] || []).length})`}
+                                  </button>
+                                  {openChatId === m.id && (
+                                    <div className="mt-2 p-2.5 rounded-lg bg-white border border-slate-200 space-y-2">
+                                      <div className="max-h-36 overflow-y-auto space-y-1.5">
+                                        {(chats[String(m.id)] || []).length === 0 ? (
+                                          <div className="text-[11px] text-slate-400">
+                                            No messages yet. Say hello to your worker.
+                                          </div>
+                                        ) : (
+                                          (chats[String(m.id)] || []).map((msg) => {
+                                            const mine =
+                                              msg.senderAddress.toLowerCase() ===
+                                              userAddress.toLowerCase();
+                                            return (
+                                              <div
+                                                key={msg.id}
+                                                className={`p-2 rounded-lg text-[11px] ${
+                                                  mine
+                                                    ? "bg-blue-50 text-blue-950 ml-4"
+                                                    : "bg-slate-100 text-slate-900 mr-4"
+                                                }`}
+                                              >
+                                                <div className="flex justify-between text-[10px] text-slate-500 mb-0.5">
+                                                  <span className="font-semibold">
+                                                    {mine ? "You" : msg.role}
+                                                  </span>
+                                                  <span>{msg.sentAt}</span>
+                                                </div>
+                                                <div>{msg.text}</div>
+                                              </div>
+                                            );
+                                          })
+                                        )}
+                                      </div>
+                                      <div className="flex gap-1.5">
+                                        <input
+                                          value={chatInput}
+                                          onChange={(e) => setChatInput(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter") handleSendChatMessage(m.id);
+                                          }}
+                                          placeholder="Message worker..."
+                                          className="flex-1 px-2.5 py-1.5 rounded border border-slate-300 text-[11px]"
+                                        />
+                                        <button
+                                          onClick={() => handleSendChatMessage(m.id)}
+                                          disabled={chatBusy || !chatInput.trim()}
+                                          className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold text-[11px] disabled:opacity-50"
+                                        >
+                                          Send
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             ))
                         )}
@@ -3030,6 +3199,72 @@ export default function WorkChainApp() {
                           </>
                         )}
                       </div>
+                      {(isWorker || isClient) && (
+                        <div className="pt-2 border-t border-slate-200/70">
+                          <button
+                            onClick={() => setOpenChatId(openChatId === m.id ? null : m.id)}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 hover:text-blue-900"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            {openChatId === m.id
+                              ? "Hide Chat"
+                              : `Chat with ${isWorker ? "Client" : "Worker"} (${(chats[String(m.id)] || []).length})`}
+                          </button>
+                          {openChatId === m.id && (
+                            <div className="mt-2 p-2.5 rounded-lg bg-white border border-slate-200 space-y-2">
+                              <div className="max-h-36 overflow-y-auto space-y-1.5">
+                                {(chats[String(m.id)] || []).length === 0 ? (
+                                  <div className="text-[11px] text-slate-400">
+                                    No messages yet. Start a conversation.
+                                  </div>
+                                ) : (
+                                  (chats[String(m.id)] || []).map((msg) => {
+                                    const mine =
+                                      msg.senderAddress.toLowerCase() ===
+                                      userAddress.toLowerCase();
+                                    return (
+                                      <div
+                                        key={msg.id}
+                                        className={`p-2 rounded-lg text-[11px] ${
+                                          mine
+                                            ? "bg-blue-50 text-blue-950 ml-4"
+                                            : "bg-slate-100 text-slate-900 mr-4"
+                                        }`}
+                                      >
+                                        <div className="flex justify-between text-[10px] text-slate-500 mb-0.5">
+                                          <span className="font-semibold">
+                                            {mine ? "You" : msg.role}
+                                          </span>
+                                          <span>{msg.sentAt}</span>
+                                        </div>
+                                        <div>{msg.text}</div>
+                                      </div>
+                                    );
+                                  })
+                                )}
+                              </div>
+                              <div className="flex gap-1.5">
+                                <input
+                                  value={chatInput}
+                                  onChange={(e) => setChatInput(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") handleSendChatMessage(m.id);
+                                  }}
+                                  placeholder="Type a message..."
+                                  className="flex-1 px-2.5 py-1.5 rounded border border-slate-300 text-[11px]"
+                                />
+                                <button
+                                  onClick={() => handleSendChatMessage(m.id)}
+                                  disabled={chatBusy || !chatInput.trim()}
+                                  className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold text-[11px] disabled:opacity-50"
+                                >
+                                  Send
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -3069,17 +3304,9 @@ export default function WorkChainApp() {
                   className="w-full px-3 py-2 rounded-lg border border-slate-300"
                 />
 
-                <button
-                  onClick={handleReceiveFanTip}
-                  disabled={!userAddress || !!busy}
-                  className="w-full py-2.5 rounded-lg bg-pink-600 text-white font-semibold hover:bg-pink-700 disabled:opacity-50"
-                >
-                  Simulate Fan Sending Me ${tipAmount} USDC Onchain
-                </button>
-
-                <div className="pt-3 border-t border-slate-100 space-y-2">
+                <div className="pt-2 border-t border-slate-100 space-y-2">
                   <div className="font-semibold text-slate-700">
-                    Or send USDC from your wallet to another creator:
+                    Send USDC from your wallet to a creator:
                   </div>
                   <div className="flex gap-2">
                     <input

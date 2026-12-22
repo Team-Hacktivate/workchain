@@ -12,7 +12,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const jwt = (process.env.PINATA_JWT || "").trim();
+    const jwt = (process.env.PINATA_JWT || "")
+      .trim()
+      .replace(/^["']|["']$/g, "");
     if (!jwt) {
       return NextResponse.json({ error: "PINATA_JWT not configured" }, { status: 500 });
     }
