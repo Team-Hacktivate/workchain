@@ -228,7 +228,8 @@ function renderWorkChainEmail(opts: {
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
           <tr>
             <td style="font-size:17px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">
-              WorkChain
+              <img src="https://www.useworkchain.online/images/logo.png" width="28" height="28" alt="WorkChain" style="display:inline-block;vertical-align:middle;border-radius:7px;margin-right:10px;" />
+              <span style="vertical-align:middle;">WorkChain</span>
             </td>
             <td align="right">
               <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#1e293b;border:1px solid #334155;color:#93c5fd;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">
