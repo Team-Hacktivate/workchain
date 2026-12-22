@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
         return { ok: true as const, gasTxHash };
       }
 
-      const claims = readClaims();
+      const claims = await readClaims();
       if (claims.users.includes(authUserId) || claims.addresses.includes(addrLower)) {
         return {
           ok: false as const,
@@ -68,10 +68,10 @@ export async function POST(req: NextRequest) {
       });
       await publicClient.waitForTransactionReceipt({ hash: txHash });
 
-      const updated = readClaims();
+      const updated = await readClaims();
       if (!updated.users.includes(authUserId)) updated.users.push(authUserId);
       if (!updated.addresses.includes(addrLower)) updated.addresses.push(addrLower);
-      writeClaims(updated);
+      await writeClaims(updated);
 
       return {
         ok: true as const,

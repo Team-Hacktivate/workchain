@@ -365,6 +365,8 @@ export default function WorkChainApp() {
   const [q3, setQ3] = useState(
     "Every milestone includes documented deliverables, async video walkthroughs, and revision support."
   );
+  const [cvFile, setCvFile] = useState<File | null>(null);
+  const [cvText, setCvText] = useState("");
   const [lastVetResult, setLastVetResult] = useState<{
     score: number;
     tier: number;
@@ -722,10 +724,39 @@ export default function WorkChainApp() {
 
   const handleAiVetAndVerifyOnchain = async () => {
     if (!userAddress) return;
+    if (!cvFile && !cvText.trim()) {
+      setStatusBanner({
+        type: "err",
+        text: "Please upload your CV / Resume (PDF, image, or TXT) or paste your CV summary first.",
+      });
+      return;
+    }
     const prof = PROFESSIONS[selectedProfIdx];
-    setBusy("Evaluating your answers & preparing your private verification...");
+    setBusy("Evaluating your CV & answers for your private verification...");
     setStatusBanner(null);
     try {
+      let cvBase64: string | undefined;
+      let cvMimeType: string | undefined;
+      let cvFileName: string | undefined;
+      let parsedCvText = cvText.trim();
+
+      if (cvFile) {
+        if (cvFile.size > 3 * 1024 * 1024) {
+          throw new Error("CV file must be 3 MB or smaller");
+        }
+        cvFileName = cvFile.name;
+        cvMimeType = cvFile.type;
+        if (cvFile.type.startsWith("text/") || /\.(txt|md)$/i.test(cvFile.name)) {
+          parsedCvText = (await cvFile.text()).slice(0, 4000);
+        } else {
+          const buf = await cvFile.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = "";
+          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          cvBase64 = btoa(bin);
+        }
+      }
+
       const res = await authFetch("/api/vet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -734,6 +765,10 @@ export default function WorkChainApp() {
           profession: prof.label,
           category: prof.category,
           answers: [q1, q2, q3],
+          cvText: parsedCvText,
+          cvFileName,
+          cvMimeType,
+          cvBase64,
         }),
       });
       const data = await res.json();
@@ -3158,6 +3193,30 @@ export default function WorkChainApp() {
                     value={q3}
                     onChange={(e) => setQ3(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                  <label className="block font-semibold text-slate-700">
+                    4. Proof: Upload CV / Resume (PDF, PNG/JPG, or TXT)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.webp"
+                    onChange={(e) => setCvFile(e.target.files?.[0] || null)}
+                    className="w-full text-[11px] text-slate-600 file:mr-2.5 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:bg-slate-900 file:text-white file:font-semibold"
+                  />
+                  {cvFile && (
+                    <div className="text-[11px] text-emerald-700 font-medium">
+                      Attached: {cvFile.name}
+                    </div>
+                  )}
+                  <textarea
+                    rows={2}
+                    value={cvText}
+                    onChange={(e) => setCvText(e.target.value)}
+                    placeholder="Or paste your CV / portfolio links & credentials here..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
                   />
                 </div>
 

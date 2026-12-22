@@ -168,6 +168,11 @@ export function withDeployerLock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 const CLAIMS_FILE = path.join(os.tmpdir(), "workchain-faucet-claims.json");
+const CLAIMS_REDIS_KEY = "workchain:claims:v1";
+const REDIS_URL =
+  process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
+const REDIS_TOKEN =
+  process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "";
 
 export interface ClaimsStore {
   users: string[];
@@ -176,7 +181,33 @@ export interface ClaimsStore {
   ethAddresses: string[];
 }
 
-export function readClaims(): ClaimsStore {
+export async function readClaims(): Promise<ClaimsStore> {
+  if (REDIS_URL && REDIS_TOKEN) {
+    try {
+      const res = await fetch(`${REDIS_URL.replace(/\/$/, "")}/get/${CLAIMS_REDIS_KEY}`, {
+        headers: { Authorization: `Bearer ${REDIS_TOKEN}` },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.result === "string") {
+          let raw: unknown = JSON.parse(data.result);
+          if (typeof raw === "string") raw = JSON.parse(raw);
+          if (raw && typeof raw === "object") {
+            const obj = raw as Record<string, unknown>;
+            return {
+              users: Array.isArray(obj.users) ? (obj.users as string[]) : [],
+              addresses: Array.isArray(obj.addresses) ? (obj.addresses as string[]) : [],
+              ethUsers: Array.isArray(obj.ethUsers) ? (obj.ethUsers as string[]) : [],
+              ethAddresses: Array.isArray(obj.ethAddresses) ? (obj.ethAddresses as string[]) : [],
+            };
+          }
+        }
+      }
+    } catch {
+      // Fallback to local file
+    }
+  }
   try {
     if (fs.existsSync(CLAIMS_FILE)) {
       const raw = JSON.parse(fs.readFileSync(CLAIMS_FILE, "utf8"));
@@ -193,8 +224,22 @@ export function readClaims(): ClaimsStore {
   return { users: [], addresses: [], ethUsers: [], ethAddresses: [] };
 }
 
-export function writeClaims(store: ClaimsStore) {
-  fs.writeFileSync(CLAIMS_FILE, JSON.stringify(store, null, 2));
+export async function writeClaims(store: ClaimsStore) {
+  if (REDIS_URL && REDIS_TOKEN) {
+    await fetch(REDIS_URL.replace(/\/$/, ""), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${REDIS_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["SET", CLAIMS_REDIS_KEY, JSON.stringify(store)]),
+    });
+  }
+  try {
+    fs.writeFileSync(CLAIMS_FILE, JSON.stringify(store, null, 2));
+  } catch {
+    // Ignore local fs error in serverless
+  }
 }
 
 export async function ensureGasSponsoredUnlocked(
@@ -202,7 +247,7 @@ export async function ensureGasSponsoredUnlocked(
   userAddress: Address
 ): Promise<string | null> {
   const addrLower = userAddress.toLowerCase();
-  const store = readClaims();
+  const store = await readClaims();
   if (store.ethUsers.includes(userId) || store.ethAddresses.includes(addrLower)) {
     return null;
   }
@@ -220,10 +265,10 @@ export async function ensureGasSponsoredUnlocked(
   });
   await publicClient.waitForTransactionReceipt({ hash });
 
-  const updated = readClaims();
+  const updated = await readClaims();
   if (!updated.ethUsers.includes(userId)) updated.ethUsers.push(userId);
   if (!updated.ethAddresses.includes(addrLower)) updated.ethAddresses.push(addrLower);
-  writeClaims(updated);
+  await writeClaims(updated);
   return hash;
 }
 
