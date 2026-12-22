@@ -1,6 +1,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import tls from "tls";
 import { NextRequest, NextResponse } from "next/server";
 import { isAddress } from "viem";
 import { verifyPrivyRequest, verifyPrivyUserOwnsAddress } from "@/lib/server-chain";
@@ -64,6 +65,138 @@ async function writeEmailMap(map: EmailMap) {
   }
 }
 
+async function sendViaGmailSmtp(opts: {
+  user: string;
+  pass: string;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<void> {
+  const { user, pass, to, subject, text, html } = opts;
+  const cleanPass = pass.replace(/\s+/g, "");
+  const boundary = `wc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const rawMessage = [
+    `From: WorkChain <${user}>`,
+    `To: <${to}>`,
+    `Subject: =?UTF-8?B?${Buffer.from(subject, "utf8").toString("base64")}?=`,
+    `Date: ${new Date().toUTCString()}`,
+    `Message-ID: <${Date.now()}.${Math.random().toString(36).slice(2)}@workchain.app>`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(text, "utf8").toString("base64"),
+    "",
+    `--${boundary}`,
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(html, "utf8").toString("base64"),
+    "",
+    `--${boundary}--`,
+    ".",
+  ].join("\r\n");
+
+  await new Promise<void>((resolve, reject) => {
+    const socket = tls.connect(465, "smtp.gmail.com", { servername: "smtp.gmail.com" });
+    socket.setTimeout(12000);
+    let buffer = "";
+    let step = 0;
+
+    const commands = [
+      `EHLO workchain.app\r\n`,
+      `AUTH LOGIN\r\n`,
+      `${Buffer.from(user, "utf8").toString("base64")}\r\n`,
+      `${Buffer.from(cleanPass, "utf8").toString("base64")}\r\n`,
+      `MAIL FROM:<${user}>\r\n`,
+      `RCPT TO:<${to}>\r\n`,
+      `DATA\r\n`,
+      `${rawMessage}\r\n`,
+      `QUIT\r\n`,
+    ];
+
+    const fail = (err: Error) => {
+      socket.destroy();
+      reject(err);
+    };
+
+    socket.on("timeout", () => fail(new Error("Gmail SMTP timeout")));
+    socket.on("error", fail);
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      const lines = buffer.split("\r\n");
+      if (!lines[lines.length - 1]) {
+        const complete = lines.filter(Boolean);
+        const last = complete[complete.length - 1];
+        if (!last || last[3] === "-") return;
+        const code = Number(last.slice(0, 3));
+        buffer = "";
+        if (code >= 400) {
+          return fail(new Error(`SMTP ${code}: ${last}`));
+        }
+        if (step < commands.length) {
+          socket.write(commands[step++]);
+        } else {
+          socket.end();
+          resolve();
+        }
+      }
+    });
+  });
+}
+
+async function sendEmail(opts: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
+  const gmailUser = (process.env.GMAIL_USER || "").trim();
+  const gmailPass = (process.env.GMAIL_APP_PASSWORD || "").trim();
+  if (gmailUser && gmailPass) {
+    try {
+      await sendViaGmailSmtp({ user: gmailUser, pass: gmailPass, ...opts });
+      return { ok: true };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Gmail SMTP failed",
+      };
+    }
+  }
+
+  const resendKey = (process.env.RESEND_API_KEY || "").trim();
+  const fromEmail =
+    (process.env.RESEND_FROM_EMAIL || "").trim() ||
+    "WorkChain <onboarding@resend.dev>";
+  if (!resendKey) {
+    return { ok: true, skipped: true };
+  }
+
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${resendKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: fromEmail,
+      to: [opts.to],
+      subject: opts.subject,
+      text: opts.text,
+      html: opts.html,
+    }),
+  });
+  if (!res.ok) {
+    return { ok: false, error: await res.text() };
+  }
+  return { ok: true };
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -91,33 +224,19 @@ export async function POST(req: NextRequest) {
       await writeEmailMap(map);
 
       if (isNewUser) {
-        const resendKey = (process.env.RESEND_API_KEY || "").trim();
-        const fromEmail =
-          (process.env.RESEND_FROM_EMAIL || "").trim() ||
-          "WorkChain <onboarding@resend.dev>";
-        if (resendKey) {
-          await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${resendKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              from: fromEmail,
-              to: [email],
-              subject: "Welcome to WorkChain!",
-              text: `Welcome to WorkChain! Your Base Sepolia wallet (${address}) is ready. Open WorkChain: https://workchain-six.vercel.app/app`,
-              html: `
-                <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;color:#0f172a;">
-                  <div style="font-weight:800;font-size:18px;margin-bottom:12px;">WorkChain</div>
-                  <div style="font-size:15px;font-weight:700;margin-bottom:8px;">Welcome aboard!</div>
-                  <p style="font-size:14px;line-height:1.6;color:#334155;margin:0 0 18px;">Your Base Sepolia wallet (${address}) is ready. You can now verify your skills, apply to open jobs, hire talent with upfront escrow, or support creators directly.</p>
-                  <a href="https://workchain-six.vercel.app/app" style="display:inline-block;padding:10px 18px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Open WorkChain App</a>
-                </div>
-              `,
-            }),
-          }).catch(() => {});
-        }
+        await sendEmail({
+          to: email,
+          subject: "Welcome to WorkChain!",
+          text: `Welcome to WorkChain! Your Base Sepolia wallet (${address}) is ready. Open WorkChain: https://workchain-six.vercel.app/app`,
+          html: `
+            <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;color:#0f172a;">
+              <div style="font-weight:800;font-size:18px;margin-bottom:12px;">WorkChain</div>
+              <div style="font-size:15px;font-weight:700;margin-bottom:8px;">Welcome aboard!</div>
+              <p style="font-size:14px;line-height:1.6;color:#334155;margin:0 0 18px;">Your Base Sepolia wallet (${address}) is ready. You can now verify your skills, apply to open jobs, hire talent with upfront escrow, or support creators directly.</p>
+              <a href="https://workchain-six.vercel.app/app" style="display:inline-block;padding:10px 18px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Open WorkChain App</a>
+            </div>
+          `,
+        }).catch(() => {});
       }
 
       return NextResponse.json({ ok: true, isNewUser });
@@ -153,16 +272,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, skipped: true });
       }
 
-      const resendKey = (process.env.RESEND_API_KEY || "").trim();
-      const fromEmail =
-        (process.env.RESEND_FROM_EMAIL || "").trim() ||
-        "WorkChain <onboarding@resend.dev>";
-
-      if (!toEmail || !resendKey) {
+      if (!toEmail) {
         return NextResponse.json({
           ok: true,
           skipped: true,
-          reason: !toEmail ? "Recipient email not registered" : "RESEND_API_KEY not set",
+          reason: "Recipient email not registered",
         });
       }
 
@@ -177,27 +291,18 @@ export async function POST(req: NextRequest) {
         </div>
       `;
 
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: [toEmail],
-          subject,
-          text: `${subject}\n\n${message}\n\nOpen WorkChain: https://workchain-six.vercel.app/app`,
-          html,
-        }),
+      const result = await sendEmail({
+        to: toEmail,
+        subject,
+        text: `${subject}\n\n${message}\n\nOpen WorkChain: https://workchain-six.vercel.app/app`,
+        html,
       });
 
-      if (!res.ok) {
-        const errText = await res.text();
-        return NextResponse.json({ ok: false, error: errText }, { status: 502 });
+      if (!result.ok) {
+        return NextResponse.json({ ok: false, error: result.error }, { status: 502 });
       }
 
-      return NextResponse.json({ ok: true, sent: true });
+      return NextResponse.json({ ok: true, sent: !result.skipped });
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
