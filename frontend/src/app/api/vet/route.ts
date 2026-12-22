@@ -8,6 +8,7 @@ import {
   toHex,
 } from "viem";
 import {
+  assertNotBanned,
   cleanJsonText,
   CONTRACTS,
   ensureGasSponsored,
@@ -195,6 +196,7 @@ export async function POST(req: NextRequest) {
     let authUserId: string;
     try {
       const verified = await verifyPrivyUserOwnsAddress(req, userAddress);
+      await assertNotBanned(userAddress);
       authUserId = verified.userId;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Unauthorized";

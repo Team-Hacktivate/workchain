@@ -169,7 +169,7 @@ export default function WorkChainApp() {
   const [rampModal, setRampModal] = useState<"onramp" | "offramp" | null>(null);
   const [dropClaimed, setDropClaimed] = useState(false);
 
-  // Client <-> Worker Milestone Chat
+  // Client <-> Worker <-> Admin Milestone Chat
   const [chats, setChats] = useState<
     Record<
       string,
@@ -177,7 +177,7 @@ export default function WorkChainApp() {
         id: string;
         milestoneId: number;
         senderAddress: string;
-        role: "Client" | "Worker";
+        role: "Client" | "Worker" | "Admin";
         text: string;
         sentAt: string;
       }>
@@ -187,6 +187,26 @@ export default function WorkChainApp() {
   const [chatInput, setChatInput] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
 
+  // Admin Moderation & Tier Overrides
+  const [moderationMap, setModerationMap] = useState<
+    Record<
+      string,
+      {
+        status: "Active" | "Flagged" | "Banned";
+        reason?: string;
+        updatedAt?: string;
+        tierOverrides?: Record<string, { tier: number; score: number }>;
+      }
+    >
+  >({});
+  const [myModStatus, setMyModStatus] = useState<"Active" | "Flagged" | "Banned">("Active");
+  const [myModReason, setMyModReason] = useState("");
+  const [modTargetAddr, setModTargetAddr] = useState("");
+  const [modReason, setModReason] = useState("");
+  const [modCategory, setModCategory] = useState(1);
+  const [modTier, setModTier] = useState(2);
+  const [modScore, setModScore] = useState(85);
+
   const notifyUser = (toAddress: string, subject: string, message: string) => {
     if (!toAddress || !authenticated) return;
     authFetch("/api/notify", {
@@ -194,6 +214,74 @@ export default function WorkChainApp() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "send", toAddress, subject, message }),
     }).catch(() => {});
+  };
+
+  const handleAdminSetModeration = async (
+    targetAddress: string,
+    status: "Active" | "Flagged" | "Banned",
+    reason?: string
+  ) => {
+    if (!isAddress(targetAddress)) {
+      setStatusBanner({ type: "err", text: "Enter a valid 0x user address" });
+      return;
+    }
+    setBusy(`Updating user status to ${status}...`);
+    try {
+      const res = await authFetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "setModeration", targetAddress, status, reason }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update user");
+      if (data.moderation) setModerationMap(data.moderation);
+      setStatusBanner({
+        type: "ok",
+        text: `${shortAddr(targetAddress)} marked as ${status}.`,
+      });
+    } catch (err: unknown) {
+      setStatusBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Moderation update failed",
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleAdminSetTierScore = async () => {
+    if (!isAddress(modTargetAddr)) {
+      setStatusBanner({ type: "err", text: "Enter a valid 0x user address" });
+      return;
+    }
+    setBusy(`Assigning Tier ${modTier} (${modScore}/100) to ${shortAddr(modTargetAddr)}...`);
+    try {
+      const res = await authFetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "setTierScore",
+          targetAddress: modTargetAddr,
+          category: modCategory,
+          tier: modTier,
+          score: modScore,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to assign tier");
+      if (data.moderation) setModerationMap(data.moderation);
+      setStatusBanner({
+        type: "ok",
+        text: `Assigned ${tierName(modTier)} (${modScore}/100) to ${shortAddr(modTargetAddr)}.`,
+      });
+    } catch (err: unknown) {
+      setStatusBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Tier assignment failed",
+      });
+    } finally {
+      setBusy(null);
+    }
   };
 
   const handleAdminResolveDispute = async (milestoneId: number, releaseToWorker: boolean) => {
@@ -248,7 +336,7 @@ export default function WorkChainApp() {
     if (!openChatId) return;
     const poll = setInterval(async () => {
       try {
-        const res = await fetch(`/api/chat?milestoneId=${openChatId}`);
+        const res = await authFetch(`/api/chat?milestoneId=${openChatId}`);
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data.messages)) {
@@ -285,7 +373,12 @@ export default function WorkChainApp() {
     }
     authFetch("/api/admin")
       .then((r) => r.json())
-      .then((d) => setIsAdmin(Boolean(d?.isAdmin)))
+      .then((d) => {
+        setIsAdmin(Boolean(d?.isAdmin));
+        if (d?.moderation) setModerationMap(d.moderation);
+        if (d?.myStatus) setMyModStatus(d.myStatus);
+        if (d?.myReason) setMyModReason(d.myReason);
+      })
       .catch(() => setIsAdmin(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authenticated, userAddress, user?.email?.address, user?.google?.email]);
@@ -639,7 +732,7 @@ export default function WorkChainApp() {
       }
 
       try {
-        const cRes = await fetch("/api/chat");
+        const cRes = await authFetch("/api/chat");
         if (cRes.ok) {
           const cData = await cRes.json();
           if (cData.chats && typeof cData.chats === "object") setChats(cData.chats);
@@ -1716,15 +1809,28 @@ export default function WorkChainApp() {
       setChats((prev) => ({ ...prev, [String(milestoneId)]: data.messages || [] }));
       const targetMs = milestones.find((m) => m.id === milestoneId);
       if (targetMs) {
-        const recipient =
-          userAddress.toLowerCase() === targetMs.client.toLowerCase()
-            ? targetMs.worker
-            : targetMs.client;
-        notifyUser(
-          recipient,
-          `New Message on #${milestoneId}: ${targetMs.title}`,
-          `New message on "${targetMs.title}": "${chatInput.trim()}"`
-        );
+        if (roleMode === "admin") {
+          notifyUser(
+            targetMs.client,
+            `Moderator Message on #${milestoneId}: ${targetMs.title}`,
+            `Moderator wrote on "${targetMs.title}": "${chatInput.trim()}"`
+          );
+          notifyUser(
+            targetMs.worker,
+            `Moderator Message on #${milestoneId}: ${targetMs.title}`,
+            `Moderator wrote on "${targetMs.title}": "${chatInput.trim()}"`
+          );
+        } else {
+          const recipient =
+            userAddress.toLowerCase() === targetMs.client.toLowerCase()
+              ? targetMs.worker
+              : targetMs.client;
+          notifyUser(
+            recipient,
+            `New Message on #${milestoneId}: ${targetMs.title}`,
+            `New message on "${targetMs.title}": "${chatInput.trim()}"`
+          );
+        }
       }
       setChatInput("");
     } catch (err: unknown) {
@@ -2003,7 +2109,12 @@ export default function WorkChainApp() {
   const activeCategory = PROFESSIONS[selectedProfIdx].category;
   const activeOnchainTier = verifiedTiers[activeCategory] || 0;
   const activeTabMeta =
-    roleMode === "worker"
+    roleMode === "admin"
+      ? {
+          label: "Moderator Console",
+          desc: "Arbitrate disputes, chat with parties & manage users",
+        }
+      : roleMode === "worker"
       ? tabs.find((t) => t.key === activeTab) || tabs[0]
       : clientTabs.find((t) => t.key === clientTab) || clientTabs[0];
 
@@ -2334,6 +2445,24 @@ export default function WorkChainApp() {
 
         {/* Main Content */}
         <main className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-5 flex-1 space-y-6">
+          {myModStatus !== "Active" && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs font-medium ${
+                myModStatus === "Banned"
+                  ? "bg-rose-50 border-rose-300 text-rose-900"
+                  : "bg-amber-50 border-amber-300 text-amber-900"
+              }`}
+            >
+              <strong>
+                Account {myModStatus}:
+              </strong>{" "}
+              {myModStatus === "Banned"
+                ? "Your account has been suspended by a moderator and cannot post jobs, apply, chat, or verify skills."
+                : "Your account has been flagged for moderator review."}
+              {myModReason ? ` Reason: ${myModReason}` : ""}
+            </div>
+          )}
+
           {/* ==================== ADMIN / MODERATOR MODE ==================== */}
           {roleMode === "admin" && isAdmin && (
             <div className="space-y-6">
@@ -2410,8 +2539,228 @@ export default function WorkChainApp() {
                               Refund Client
                             </button>
                           </div>
+
+                          {/* 3-Way Admin <-> Client <-> Worker Chatbox */}
+                          <div className="pt-2 border-t border-rose-200/70">
+                            <button
+                              onClick={() => setOpenChatId(openChatId === m.id ? null : m.id)}
+                              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 hover:text-blue-900"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              {openChatId === m.id
+                                ? "Hide Dispute Chat"
+                                : `Chat with Client & Worker (${(chats[String(m.id)] || []).length})`}
+                            </button>
+                            {openChatId === m.id && (
+                              <div className="mt-2 p-2.5 rounded-lg bg-white border border-slate-200 space-y-2">
+                                <div className="max-h-40 overflow-y-auto space-y-1.5">
+                                  {(chats[String(m.id)] || []).length === 0 ? (
+                                    <div className="text-[11px] text-slate-400">
+                                      No messages yet. Message both Client and Worker here.
+                                    </div>
+                                  ) : (
+                                    (chats[String(m.id)] || []).map((msg) => {
+                                      const isModeratorMsg = msg.role === "Admin";
+                                      return (
+                                        <div
+                                          key={msg.id}
+                                          className={`p-2 rounded-lg text-[11px] ${
+                                            isModeratorMsg
+                                              ? "bg-rose-50 text-rose-950 border border-rose-200 ml-4"
+                                              : "bg-slate-100 text-slate-900 mr-4"
+                                          }`}
+                                        >
+                                          <div className="flex justify-between text-[10px] text-slate-500 mb-0.5">
+                                            <span className="font-semibold">
+                                              {isModeratorMsg
+                                                ? "Admin (You)"
+                                                : `${msg.role} (${shortAddr(msg.senderAddress)})`}
+                                            </span>
+                                            <span>{msg.sentAt}</span>
+                                          </div>
+                                          <div>{msg.text}</div>
+                                        </div>
+                                      );
+                                    })
+                                  )}
+                                </div>
+                                <div className="flex gap-1.5">
+                                  <input
+                                    value={chatInput}
+                                    onChange={(e) => setChatInput(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") handleSendChatMessage(m.id);
+                                    }}
+                                    placeholder="Message Client & Worker as Moderator..."
+                                    className="flex-1 px-2.5 py-1.5 rounded border border-slate-300 text-[11px]"
+                                  />
+                                  <button
+                                    onClick={() => handleSendChatMessage(m.id)}
+                                    disabled={chatBusy || !chatInput.trim()}
+                                    className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold text-[11px] disabled:opacity-50"
+                                  >
+                                    Send
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Admin User Moderation & Tier Score Management */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
+                <div>
+                  <span className="inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-slate-100 text-slate-700 border border-slate-300">
+                    User Controls
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900 mt-1">
+                    Assign Tier Score &amp; Flag / Ban / Unban Users
+                  </h3>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-4 text-xs">
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="font-bold text-slate-900">1. User Moderation</div>
+                    <input
+                      value={modTargetAddr}
+                      onChange={(e) => setModTargetAddr(e.target.value)}
+                      placeholder="User 0x wallet address..."
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono"
+                    />
+                    <input
+                      value={modReason}
+                      onChange={(e) => setModReason(e.target.value)}
+                      placeholder="Reason (optional)..."
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() =>
+                          handleAdminSetModeration(modTargetAddr, "Flagged", modReason)
+                        }
+                        disabled={!!busy}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        Flag User
+                      </button>
+                      <button
+                        onClick={() =>
+                          handleAdminSetModeration(modTargetAddr, "Banned", modReason)
+                        }
+                        disabled={!!busy}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-50"
+                      >
+                        Ban User
+                      </button>
+                      <button
+                        onClick={() =>
+                          handleAdminSetModeration(modTargetAddr, "Active", "")
+                        }
+                        disabled={!!busy}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        Unban / Restore
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="font-bold text-slate-900">2. Assign Verified Tier Score</div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <select
+                        value={modCategory}
+                        onChange={(e) => setModCategory(Number(e.target.value))}
+                        className="col-span-2 px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      >
+                        {PROFESSIONS.map((p) => (
+                          <option key={p.category} value={p.category}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={modTier}
+                        onChange={(e) => setModTier(Number(e.target.value))}
+                        className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                      >
+                        <option value={1}>Bronze (1)</option>
+                        <option value={2}>Silver (2)</option>
+                        <option value={3}>Gold (3)</option>
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={modScore}
+                        onChange={(e) => setModScore(Number(e.target.value))}
+                        className="w-24 px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                      />
+                      <span className="text-slate-500">/ 100 score</span>
+                      <button
+                        onClick={handleAdminSetTierScore}
+                        disabled={!!busy}
+                        className="ml-auto px-3.5 py-2 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        Save Tier Score
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {Object.keys(moderationMap).length > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Moderated / Tier-Assigned Users
+                    </div>
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto text-xs">
+                      {Object.entries(moderationMap).map(([addr, rec]) => (
+                        <div
+                          key={addr}
+                          className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div>
+                            <span className="font-mono font-bold text-slate-900">{addr}</span>
+                            <span
+                              className={`ml-2 px-2 py-0.5 rounded text-[10px] font-bold ${
+                                rec.status === "Banned"
+                                  ? "bg-rose-100 text-rose-800"
+                                  : rec.status === "Flagged"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              {rec.status}
+                            </span>
+                            {rec.reason && (
+                              <span className="ml-2 text-slate-500">{rec.reason}</span>
+                            )}
+                          </div>
+                          <div className="flex gap-1.5">
+                            <button
+                              onClick={() => setModTargetAddr(addr)}
+                              className="px-2 py-1 rounded bg-white border border-slate-300 text-slate-700 font-semibold"
+                            >
+                              Select
+                            </button>
+                            {rec.status !== "Active" && (
+                              <button
+                                onClick={() => handleAdminSetModeration(addr, "Active", "")}
+                                disabled={!!busy}
+                                className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold"
+                              >
+                                Unban
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -3489,22 +3838,9 @@ export default function WorkChainApp() {
                             </button>
                           )}
                         {m.status === "Disputed" && (
-                          <>
-                            <button
-                              onClick={() => handleModeratorResolve(m.id, true)}
-                              disabled={!!busy}
-                              className="px-2.5 py-1 rounded bg-blue-700 text-white font-semibold"
-                            >
-                              Moderator: Release to Worker
-                            </button>
-                            <button
-                              onClick={() => handleModeratorResolve(m.id, false)}
-                              disabled={!!busy}
-                              className="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold"
-                            >
-                              Moderator: Refund Client
-                            </button>
-                          </>
+                          <span className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 font-semibold">
+                            Under Moderator Review
+                          </span>
                         )}
                       </div>
                       {(isWorker || isClient) && (

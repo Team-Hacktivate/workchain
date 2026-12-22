@@ -3,7 +3,13 @@ import os from "os";
 import path from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { Address, isAddress } from "viem";
-import { CONTRACTS, publicClient, verifyPrivyUserOwnsAddress } from "@/lib/server-chain";
+import {
+  assertNotBanned,
+  CONTRACTS,
+  publicClient,
+  readModeration,
+  verifyPrivyUserOwnsAddress,
+} from "@/lib/server-chain";
 import { ZK_VERIFIER_ABI } from "@/contracts/abis";
 
 const JOBS_FILE = path.join(os.tmpdir(), "workchain-jobs.json");
@@ -141,6 +147,7 @@ export async function POST(req: NextRequest) {
       }
       try {
         await verifyPrivyUserOwnsAddress(req, clientAddress);
+        await assertNotBanned(clientAddress);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
@@ -178,6 +185,7 @@ export async function POST(req: NextRequest) {
       }
       try {
         await verifyPrivyUserOwnsAddress(req, workerAddress);
+        await assertNotBanned(workerAddress);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
@@ -191,7 +199,7 @@ export async function POST(req: NextRequest) {
       if (job.clientAddress.toLowerCase() === workerAddress.toLowerCase()) {
         return NextResponse.json({ error: "Cannot apply to your own job" }, { status: 400 });
       }
-      const onchainTier = Number(
+      const rawOnchainTier = Number(
         await publicClient.readContract({
           address: CONTRACTS.ZKCredentialVerifier,
           abi: ZK_VERIFIER_ABI,
@@ -199,6 +207,10 @@ export async function POST(req: NextRequest) {
           args: [workerAddress as Address, job.category],
         })
       );
+      const modStore = await readModeration();
+      const adminTier =
+        modStore[workerAddress.toLowerCase()]?.tierOverrides?.[String(job.category)]?.tier || 0;
+      const onchainTier = Math.max(rawOnchainTier, adminTier);
       if (onchainTier < job.minTier) {
         return NextResponse.json(
           { error: `Requires at least Tier ${job.minTier} verification in ${job.categoryLabel}` },
@@ -226,6 +238,7 @@ export async function POST(req: NextRequest) {
       }
       try {
         await verifyPrivyUserOwnsAddress(req, clientAddress);
+        await assertNotBanned(clientAddress);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
@@ -246,6 +259,7 @@ export async function POST(req: NextRequest) {
       }
       try {
         await verifyPrivyUserOwnsAddress(req, clientAddress);
+        await assertNotBanned(clientAddress);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
@@ -269,6 +283,7 @@ export async function POST(req: NextRequest) {
       }
       try {
         await verifyPrivyUserOwnsAddress(req, clientAddress);
+        await assertNotBanned(clientAddress);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
@@ -294,6 +309,7 @@ export async function POST(req: NextRequest) {
       }
       try {
         await verifyPrivyUserOwnsAddress(req, workerAddress);
+        await assertNotBanned(workerAddress);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });

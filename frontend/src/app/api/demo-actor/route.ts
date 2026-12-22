@@ -8,6 +8,7 @@ import {
   getDeployerWalletClient,
   publicClient,
   safeUsdcUnits,
+  verifyAdminUser,
   withDeployerLock,
 } from "@/lib/server-chain";
 import {
@@ -148,6 +149,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (action === "moderatorResolve") {
+        await verifyAdminUser(req);
         const { milestoneId, releaseToWorker } = body;
         const m = await publicClient.readContract({
           address: CONTRACTS.WorkPayRouter,

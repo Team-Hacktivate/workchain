@@ -3,7 +3,14 @@ import os from "os";
 import path from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { isAddress } from "viem";
-import { CONTRACTS, publicClient, verifyPrivyUserOwnsAddress } from "@/lib/server-chain";
+import {
+  assertNotBanned,
+  CONTRACTS,
+  publicClient,
+  verifyAdminUser,
+  verifyPrivyRequest,
+  verifyPrivyUserOwnsAddress,
+} from "@/lib/server-chain";
 import { WORK_PAY_ROUTER_ABI } from "@/contracts/abis";
 
 const CHAT_FILE = path.join(os.tmpdir(), "workchain-chat.json");
@@ -17,7 +24,7 @@ export interface ChatMessage {
   id: string;
   milestoneId: number;
   senderAddress: string;
-  role: "Client" | "Worker";
+  role: "Client" | "Worker" | "Admin";
   text: string;
   sentAt: string;
 }
@@ -75,6 +82,12 @@ async function writeChatStore(store: ChatStore) {
 }
 
 export async function GET(req: NextRequest) {
+  try {
+    await verifyPrivyRequest(req);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Unauthorized";
+    return NextResponse.json({ error: msg }, { status: 401 });
+  }
   const milestoneId = req.nextUrl.searchParams.get("milestoneId");
   const store = await readChatStore();
   if (milestoneId) {
@@ -105,6 +118,7 @@ export async function POST(req: NextRequest) {
 
     try {
       await verifyPrivyUserOwnsAddress(req, senderAddress);
+      await assertNotBanned(senderAddress);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Unauthorized";
       return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
@@ -121,14 +135,22 @@ export async function POST(req: NextRequest) {
     const workerAddr = String(m[1] || "").toLowerCase();
     const caller = senderAddress.toLowerCase();
 
-    if (caller !== clientAddr && caller !== workerAddr) {
-      return NextResponse.json(
-        { error: "Only the milestone Client or Worker can message here" },
-        { status: 403 }
-      );
+    let role: "Client" | "Worker" | "Admin";
+    if (caller === clientAddr) {
+      role = "Client";
+    } else if (caller === workerAddr) {
+      role = "Worker";
+    } else {
+      try {
+        await verifyAdminUser(req);
+        role = "Admin";
+      } catch {
+        return NextResponse.json(
+          { error: "Only the milestone Client, Worker, or Admin can message here" },
+          { status: 403 }
+        );
+      }
     }
-
-    const role: "Client" | "Worker" = caller === clientAddr ? "Client" : "Worker";
     const store = await readChatStore();
     const key = String(milestoneId);
     const list = Array.isArray(store[key]) ? store[key] : [];

@@ -279,6 +279,78 @@ export function ensureGasSponsored(
   return withDeployerLock(() => ensureGasSponsoredUnlocked(userId, userAddress));
 }
 
+const MOD_FILE = path.join(os.tmpdir(), "workchain-moderation.json");
+const MOD_REDIS_KEY = "workchain:moderation:v1";
+
+export interface UserModerationRecord {
+  status: "Active" | "Flagged" | "Banned";
+  reason?: string;
+  updatedAt?: string;
+  tierOverrides?: Record<string, { tier: number; score: number }>;
+}
+
+export type ModerationStore = Record<string, UserModerationRecord>;
+
+export async function readModeration(): Promise<ModerationStore> {
+  if (REDIS_URL && REDIS_TOKEN) {
+    try {
+      const res = await fetch(`${REDIS_URL.replace(/\/$/, "")}/get/${MOD_REDIS_KEY}`, {
+        headers: { Authorization: `Bearer ${REDIS_TOKEN}` },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.result === "string") {
+          let raw: unknown = JSON.parse(data.result);
+          if (typeof raw === "string") raw = JSON.parse(raw);
+          if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+            return raw as ModerationStore;
+          }
+        }
+      }
+    } catch {
+      // Fallback to local file
+    }
+  }
+  try {
+    if (fs.existsSync(MOD_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(MOD_FILE, "utf8"));
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+    }
+  } catch {
+    // Empty fallback
+  }
+  return {};
+}
+
+export async function writeModeration(store: ModerationStore) {
+  if (REDIS_URL && REDIS_TOKEN) {
+    await fetch(REDIS_URL.replace(/\/$/, ""), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${REDIS_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["SET", MOD_REDIS_KEY, JSON.stringify(store)]),
+    });
+  }
+  try {
+    fs.writeFileSync(MOD_FILE, JSON.stringify(store, null, 2));
+  } catch {
+    // Ignore local fs error
+  }
+}
+
+export async function assertNotBanned(address: string) {
+  const store = await readModeration();
+  const rec = store[address.toLowerCase()];
+  if (rec?.status === "Banned") {
+    throw new Error(
+      `Forbidden: account suspended${rec.reason ? ` (${rec.reason})` : ""}`
+    );
+  }
+}
+
 export async function ensureDeployerUsdcAndAllowanceUnlocked(
   neededUnits: bigint,
   spender?: Address
