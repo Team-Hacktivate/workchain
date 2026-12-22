@@ -197,6 +197,74 @@ async function sendEmail(opts: {
   return { ok: true };
 }
 
+function shortWallet(addr: string) {
+  return addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr;
+}
+
+function escapeHtml(str: string) {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderWorkChainEmail(opts: {
+  badge: string;
+  heading: string;
+  bodyHtml: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+}) {
+  const ctaLabel = opts.ctaLabel || "Open WorkChain";
+  const ctaUrl = opts.ctaUrl || "https://www.useworkchain.online/app";
+  return `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:540px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+    <tr>
+      <td style="padding:22px 28px;background:#0f172a;color:#ffffff;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+          <tr>
+            <td style="font-size:17px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">
+              WorkChain
+            </td>
+            <td align="right">
+              <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#1e293b;border:1px solid #334155;color:#93c5fd;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">
+                ${escapeHtml(opts.badge)}
+              </span>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:28px;">
+        <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;font-weight:800;color:#0f172a;">
+          ${escapeHtml(opts.heading)}
+        </h1>
+        <div style="font-size:14px;line-height:1.65;color:#334155;">
+          ${opts.bodyHtml}
+        </div>
+        <div style="margin-top:24px;">
+          <a href="${ctaUrl}" style="display:inline-block;padding:12px 22px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:10px;font-size:13px;font-weight:700;">
+            ${escapeHtml(ctaLabel)} &rarr;
+          </a>
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">
+        WorkChain &middot; Global Talent &amp; Creator Payments &middot;
+        <a href="https://www.useworkchain.online" style="color:#2563eb;text-decoration:none;">useworkchain.online</a>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -224,18 +292,28 @@ export async function POST(req: NextRequest) {
       await writeEmailMap(map);
 
       if (isNewUser) {
+        const shortAddr = shortWallet(address);
         await sendEmail({
           to: email,
           subject: "Welcome to WorkChain!",
-          text: `Welcome to WorkChain! Your Base Sepolia wallet (${address}) is ready. Open WorkChain: https://www.useworkchain.online/app`,
-          html: `
-            <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;color:#0f172a;">
-              <div style="font-weight:800;font-size:18px;margin-bottom:12px;">WorkChain</div>
-              <div style="font-size:15px;font-weight:700;margin-bottom:8px;">Welcome aboard!</div>
-              <p style="font-size:14px;line-height:1.6;color:#334155;margin:0 0 18px;">Your Base Sepolia wallet (${address}) is ready. You can now verify your skills, apply to open jobs, hire talent with upfront escrow, or support creators directly.</p>
-              <a href="https://www.useworkchain.online/app" style="display:inline-block;padding:10px 18px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Open WorkChain App</a>
-            </div>
-          `,
+          text: `Welcome to WorkChain! Your wallet (${shortAddr}) is ready. Open WorkChain: https://www.useworkchain.online/app`,
+          html: renderWorkChainEmail({
+            badge: "Account Ready",
+            heading: "Welcome to WorkChain!",
+            bodyHtml: `
+              <p style="margin:0 0 14px;">Your account and embedded wallet are active and ready to use.</p>
+              <div style="margin:0 0 16px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:12px;">
+                <span style="color:#64748b;font-weight:600;">Wallet:</span>
+                <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#0f172a;margin-left:6px;">${escapeHtml(shortAddr)}</span>
+              </div>
+              <ul style="margin:0;padding-left:18px;color:#334155;">
+                <li style="margin-bottom:6px;"><strong>Verify your skills</strong> to earn a private, portable badge.</li>
+                <li style="margin-bottom:6px;"><strong>Apply or hire</strong> with upfront escrow protection.</li>
+                <li><strong>Send &amp; receive</strong> direct creator tips with zero platform cut.</li>
+              </ul>
+            `,
+            ctaLabel: "Launch WorkChain",
+          }),
         }).catch(() => {});
       }
 
@@ -280,16 +358,12 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const html = `
-        <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;color:#0f172a;">
-          <div style="font-weight:800;font-size:18px;margin-bottom:12px;">WorkChain</div>
-          <div style="font-size:15px;font-weight:700;margin-bottom:8px;">${subject.replace(/</g, "&lt;")}</div>
-          <p style="font-size:14px;line-height:1.6;color:#334155;margin:0 0 18px;">${message
-            .replace(/</g, "&lt;")
-            .replace(/\n/g, "<br/>")}</p>
-          <a href="https://www.useworkchain.online/app" style="display:inline-block;padding:10px 18px;background:#0f172a;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">Open WorkChain App</a>
-        </div>
-      `;
+      const html = renderWorkChainEmail({
+        badge: "Notification",
+        heading: subject,
+        bodyHtml: `<p style="margin:0;">${escapeHtml(message).replace(/\n/g, "<br/>")}</p>`,
+        ctaLabel: "View in WorkChain",
+      });
 
       const result = await sendEmail({
         to: toEmail,
