@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.next/
+out/
+cache/
+artifacts/
+typechain-types/
+coverage/
+*.tsbuildinfo
+.DS_Store
