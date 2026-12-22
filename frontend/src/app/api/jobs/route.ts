@@ -7,6 +7,11 @@ import { CONTRACTS, publicClient, verifyPrivyUserOwnsAddress } from "@/lib/serve
 import { ZK_VERIFIER_ABI } from "@/contracts/abis";
 
 const JOBS_FILE = path.join(os.tmpdir(), "workchain-jobs.json");
+const REDIS_KEY = "workchain:jobs:v1";
+const REDIS_URL =
+  process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
+const REDIS_TOKEN =
+  process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "";
 
 export interface JobApplicant {
   address: string;
@@ -71,7 +76,24 @@ const DEFAULT_JOBS: JobListing[] = [
   },
 ];
 
-function readJobs(): JobListing[] {
+async function readJobs(): Promise<JobListing[]> {
+  if (REDIS_URL && REDIS_TOKEN) {
+    try {
+      const res = await fetch(`${REDIS_URL.replace(/\/$/, "")}/get/${REDIS_KEY}`, {
+        headers: { Authorization: `Bearer ${REDIS_TOKEN}` },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.result === "string") {
+          const parsed = JSON.parse(data.result);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      }
+    } catch {
+      // Fallback to local file / defaults
+    }
+  }
   try {
     if (fs.existsSync(JOBS_FILE)) {
       const raw = JSON.parse(fs.readFileSync(JOBS_FILE, "utf8"));
@@ -83,12 +105,26 @@ function readJobs(): JobListing[] {
   return DEFAULT_JOBS;
 }
 
-function writeJobs(jobs: JobListing[]) {
-  fs.writeFileSync(JOBS_FILE, JSON.stringify(jobs, null, 2));
+async function writeJobs(jobs: JobListing[]) {
+  if (REDIS_URL && REDIS_TOKEN) {
+    await fetch(`${REDIS_URL.replace(/\/$/, "")}/set/${REDIS_KEY}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${REDIS_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(JSON.stringify(jobs)),
+    });
+  }
+  try {
+    fs.writeFileSync(JOBS_FILE, JSON.stringify(jobs, null, 2));
+  } catch {
+    // Ignore local fs write error in read-only serverless environments
+  }
 }
 
 export async function GET() {
-  return NextResponse.json({ ok: true, jobs: readJobs() });
+  return NextResponse.json({ ok: true, jobs: await readJobs() });
 }
 
 export async function POST(req: NextRequest) {
@@ -115,7 +151,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Valid title and budget required" }, { status: 400 });
       }
 
-      const jobs = readJobs();
+      const jobs = await readJobs();
       const newJob: JobListing = {
         id: `job-${Date.now()}`,
         title: cleanTitle.slice(0, 120),
@@ -130,7 +166,7 @@ export async function POST(req: NextRequest) {
         createdAt: "Just now",
       };
       jobs.unshift(newJob);
-      writeJobs(jobs);
+      await writeJobs(jobs);
       return NextResponse.json({ ok: true, job: newJob, jobs });
     }
 
@@ -146,7 +182,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
       }
 
-      const jobs = readJobs();
+      const jobs = await readJobs();
       const job = jobs.find((j) => j.id === jobId);
       if (!job || job.status !== "Open") {
         return NextResponse.json({ error: "Job is no longer open" }, { status: 404 });
@@ -178,7 +214,7 @@ export async function POST(req: NextRequest) {
         note: String(note || "Ready to start immediately").slice(0, 240),
         appliedAt: "Just now",
       });
-      writeJobs(jobs);
+      await writeJobs(jobs);
       return NextResponse.json({ ok: true, jobs });
     }
 
@@ -193,11 +229,11 @@ export async function POST(req: NextRequest) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
       }
-      const jobs = readJobs();
+      const jobs = await readJobs();
       const job = jobs.find((j) => j.id === jobId);
       if (job && job.clientAddress.toLowerCase() === clientAddress.toLowerCase()) {
         job.status = "Hired";
-        writeJobs(jobs);
+        await writeJobs(jobs);
       }
       return NextResponse.json({ ok: true, jobs });
     }
@@ -213,7 +249,7 @@ export async function POST(req: NextRequest) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
       }
-      const jobs = readJobs();
+      const jobs = await readJobs();
       const idx = jobs.findIndex(
         (j) => j.id === jobId && j.clientAddress.toLowerCase() === clientAddress.toLowerCase()
       );
@@ -221,7 +257,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Job not found or not owned by you" }, { status: 404 });
       }
       jobs.splice(idx, 1);
-      writeJobs(jobs);
+      await writeJobs(jobs);
       return NextResponse.json({ ok: true, jobs });
     }
 
@@ -236,7 +272,7 @@ export async function POST(req: NextRequest) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
       }
-      const jobs = readJobs();
+      const jobs = await readJobs();
       const job = jobs.find(
         (j) => j.id === jobId && j.clientAddress.toLowerCase() === clientAddress.toLowerCase()
       );
@@ -246,7 +282,7 @@ export async function POST(req: NextRequest) {
       job.applicants = job.applicants.filter(
         (a) => a.address.toLowerCase() !== String(workerAddress || "").toLowerCase()
       );
-      writeJobs(jobs);
+      await writeJobs(jobs);
       return NextResponse.json({ ok: true, jobs });
     }
 
@@ -261,7 +297,7 @@ export async function POST(req: NextRequest) {
         const msg = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: msg }, { status: msg.startsWith("Forbidden") ? 403 : 401 });
       }
-      const jobs = readJobs();
+      const jobs = await readJobs();
       const job = jobs.find((j) => j.id === jobId);
       if (!job) {
         return NextResponse.json({ error: "Job not found" }, { status: 404 });
@@ -269,7 +305,7 @@ export async function POST(req: NextRequest) {
       job.applicants = job.applicants.filter(
         (a) => a.address.toLowerCase() !== workerAddress.toLowerCase()
       );
-      writeJobs(jobs);
+      await writeJobs(jobs);
       return NextResponse.json({ ok: true, jobs });
     }
 
