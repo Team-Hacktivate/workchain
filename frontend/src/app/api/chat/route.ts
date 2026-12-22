@@ -26,6 +26,9 @@ export interface ChatMessage {
   senderAddress: string;
   role: "Client" | "Worker" | "Admin";
   text: string;
+  mediaUrl?: string;
+  mediaName?: string;
+  mediaType?: string;
   sentAt: string;
 }
 
@@ -105,6 +108,12 @@ export async function POST(req: NextRequest) {
     const milestoneId = Number(body.milestoneId);
     const senderAddress = String(body.senderAddress || "");
     const text = String(body.text || "").trim().slice(0, 600);
+    const rawMediaUrl = String(body.mediaUrl || "").trim().slice(0, 500);
+    const mediaUrl = /^https:\/\/gateway\.pinata\.cloud\/ipfs\/[A-Za-z0-9]+$/i.test(rawMediaUrl)
+      ? rawMediaUrl
+      : undefined;
+    const mediaName = mediaUrl ? String(body.mediaName || "attachment").slice(0, 120) : undefined;
+    const mediaType = mediaUrl ? String(body.mediaType || "").slice(0, 80) : undefined;
 
     if (!Number.isInteger(milestoneId) || milestoneId <= 0) {
       return NextResponse.json({ error: "Invalid milestoneId" }, { status: 400 });
@@ -112,8 +121,8 @@ export async function POST(req: NextRequest) {
     if (!senderAddress || !isAddress(senderAddress)) {
       return NextResponse.json({ error: "Invalid senderAddress" }, { status: 400 });
     }
-    if (!text) {
-      return NextResponse.json({ error: "Message cannot be empty" }, { status: 400 });
+    if (!text && !mediaUrl) {
+      return NextResponse.json({ error: "Message or attachment required" }, { status: 400 });
     }
 
     try {
@@ -161,6 +170,7 @@ export async function POST(req: NextRequest) {
       senderAddress,
       role,
       text,
+      ...(mediaUrl ? { mediaUrl, mediaName, mediaType } : {}),
       sentAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     };
 

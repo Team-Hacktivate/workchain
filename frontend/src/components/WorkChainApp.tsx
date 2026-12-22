@@ -38,6 +38,7 @@ import {
   LogOut,
   PauseCircle,
   MessageSquare,
+  Paperclip,
 } from "lucide-react";
 import addresses from "@/contracts/addresses.json";
 import {
@@ -179,12 +180,16 @@ export default function WorkChainApp() {
         senderAddress: string;
         role: "Client" | "Worker" | "Admin";
         text: string;
+        mediaUrl?: string;
+        mediaName?: string;
+        mediaType?: string;
         sentAt: string;
       }>
     >
   >({});
   const [openChatId, setOpenChatId] = useState<number | null>(null);
   const [chatInput, setChatInput] = useState("");
+  const [chatFile, setChatFile] = useState<File | null>(null);
   const [chatBusy, setChatBusy] = useState(false);
 
   // Admin Moderation & Tier Overrides
@@ -1796,9 +1801,24 @@ export default function WorkChainApp() {
   };
 
   const handleSendChatMessage = async (milestoneId: number) => {
-    if (!userAddress || !chatInput.trim() || chatBusy) return;
+    if (!userAddress || (!chatInput.trim() && !chatFile) || chatBusy) return;
     setChatBusy(true);
     try {
+      let mediaUrl: string | undefined;
+      let mediaName: string | undefined;
+      let mediaType: string | undefined;
+
+      if (chatFile) {
+        const fd = new FormData();
+        fd.append("file", chatFile);
+        const upRes = await authFetch("/api/ipfs", { method: "POST", body: fd });
+        const upData = await upRes.json();
+        if (!upRes.ok) throw new Error(upData.error || "Media upload failed");
+        mediaUrl = upData.gatewayUrl;
+        mediaName = chatFile.name;
+        mediaType = chatFile.type;
+      }
+
       const res = await authFetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1806,23 +1826,27 @@ export default function WorkChainApp() {
           milestoneId,
           senderAddress: userAddress,
           text: chatInput.trim(),
+          mediaUrl,
+          mediaName,
+          mediaType,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setChats((prev) => ({ ...prev, [String(milestoneId)]: data.messages || [] }));
+      const summary = chatInput.trim() || `Shared attachment: ${mediaName || "file"}`;
       const targetMs = milestones.find((m) => m.id === milestoneId);
       if (targetMs) {
         if (roleMode === "admin") {
           notifyUser(
             targetMs.client,
             `Moderator Message on #${milestoneId}: ${targetMs.title}`,
-            `Moderator wrote on "${targetMs.title}": "${chatInput.trim()}"`
+            `Moderator wrote on "${targetMs.title}": "${summary}"`
           );
           notifyUser(
             targetMs.worker,
             `Moderator Message on #${milestoneId}: ${targetMs.title}`,
-            `Moderator wrote on "${targetMs.title}": "${chatInput.trim()}"`
+            `Moderator wrote on "${targetMs.title}": "${summary}"`
           );
         } else {
           const recipient =
@@ -1832,11 +1856,12 @@ export default function WorkChainApp() {
           notifyUser(
             recipient,
             `New Message on #${milestoneId}: ${targetMs.title}`,
-            `New message on "${targetMs.title}": "${chatInput.trim()}"`
+            `New message on "${targetMs.title}": "${summary}"`
           );
         }
       }
       setChatInput("");
+      setChatFile(null);
     } catch (err: unknown) {
       setStatusBanner({
         type: "err",
@@ -2582,13 +2607,55 @@ export default function WorkChainApp() {
                                             </span>
                                             <span>{msg.sentAt}</span>
                                           </div>
-                                          <div>{msg.text}</div>
+                                          {msg.text && <div>{msg.text}</div>}
+                                          {msg.mediaUrl && (
+                                            <a
+                                              href={msg.mediaUrl}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="mt-1.5 block"
+                                            >
+                                              {msg.mediaType?.startsWith("image/") ||
+                                              /\.(png|jpe?g|gif|webp)$/i.test(msg.mediaName || "") ? (
+                                                <img
+                                                  src={msg.mediaUrl}
+                                                  alt={msg.mediaName || "attachment"}
+                                                  className="max-h-36 rounded-lg border border-slate-200 object-cover"
+                                                />
+                                              ) : (
+                                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-slate-200 text-blue-700 underline text-[11px]">
+                                                  <Paperclip className="w-3 h-3" />
+                                                  {msg.mediaName || "View Attachment"}
+                                                </span>
+                                              )}
+                                            </a>
+                                          )}
                                         </div>
                                       );
                                     })
                                   )}
                                 </div>
-                                <div className="flex gap-1.5">
+                                {chatFile && (
+                                  <div className="flex items-center justify-between px-2.5 py-1 rounded bg-blue-50 border border-blue-200 text-[11px] text-blue-900">
+                                    <span className="truncate">Attached: {chatFile.name}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setChatFile(null)}
+                                      className="ml-2 font-bold text-rose-600"
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                )}
+                                <div className="flex gap-1.5 items-center">
+                                  <label className="p-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 cursor-pointer text-slate-600" title="Attach image or file">
+                                    <Paperclip className="w-3.5 h-3.5" />
+                                    <input
+                                      type="file"
+                                      className="hidden"
+                                      onChange={(e) => setChatFile(e.target.files?.[0] || null)}
+                                    />
+                                  </label>
                                   <input
                                     value={chatInput}
                                     onChange={(e) => setChatInput(e.target.value)}
@@ -2600,10 +2667,10 @@ export default function WorkChainApp() {
                                   />
                                   <button
                                     onClick={() => handleSendChatMessage(m.id)}
-                                    disabled={chatBusy || !chatInput.trim()}
+                                    disabled={chatBusy || (!chatInput.trim() && !chatFile)}
                                     className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold text-[11px] disabled:opacity-50"
                                   >
-                                    Send
+                                    {chatBusy ? "..." : "Send"}
                                   </button>
                                 </div>
                               </div>
@@ -3182,13 +3249,55 @@ export default function WorkChainApp() {
                                                   </span>
                                                   <span>{msg.sentAt}</span>
                                                 </div>
-                                                <div>{msg.text}</div>
+                                                {msg.text && <div>{msg.text}</div>}
+                                                {msg.mediaUrl && (
+                                                  <a
+                                                    href={msg.mediaUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="mt-1.5 block"
+                                                  >
+                                                    {msg.mediaType?.startsWith("image/") ||
+                                                    /\.(png|jpe?g|gif|webp)$/i.test(msg.mediaName || "") ? (
+                                                      <img
+                                                        src={msg.mediaUrl}
+                                                        alt={msg.mediaName || "attachment"}
+                                                        className="max-h-36 rounded-lg border border-slate-200 object-cover"
+                                                      />
+                                                    ) : (
+                                                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-slate-200 text-blue-700 underline text-[11px]">
+                                                        <Paperclip className="w-3 h-3" />
+                                                        {msg.mediaName || "View Attachment"}
+                                                      </span>
+                                                    )}
+                                                  </a>
+                                                )}
                                               </div>
                                             );
                                           })
                                         )}
                                       </div>
-                                      <div className="flex gap-1.5">
+                                      {chatFile && (
+                                        <div className="flex items-center justify-between px-2.5 py-1 rounded bg-blue-50 border border-blue-200 text-[11px] text-blue-900">
+                                          <span className="truncate">Attached: {chatFile.name}</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => setChatFile(null)}
+                                            className="ml-2 font-bold text-rose-600"
+                                          >
+                                            ×
+                                          </button>
+                                        </div>
+                                      )}
+                                      <div className="flex gap-1.5 items-center">
+                                        <label className="p-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 cursor-pointer text-slate-600" title="Attach image or file">
+                                          <Paperclip className="w-3.5 h-3.5" />
+                                          <input
+                                            type="file"
+                                            className="hidden"
+                                            onChange={(e) => setChatFile(e.target.files?.[0] || null)}
+                                          />
+                                        </label>
                                         <input
                                           value={chatInput}
                                           onChange={(e) => setChatInput(e.target.value)}
@@ -3200,10 +3309,10 @@ export default function WorkChainApp() {
                                         />
                                         <button
                                           onClick={() => handleSendChatMessage(m.id)}
-                                          disabled={chatBusy || !chatInput.trim()}
+                                          disabled={chatBusy || (!chatInput.trim() && !chatFile)}
                                           className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold text-[11px] disabled:opacity-50"
                                         >
-                                          Send
+                                          {chatBusy ? "..." : "Send"}
                                         </button>
                                       </div>
                                     </div>
@@ -3885,13 +3994,55 @@ export default function WorkChainApp() {
                                           </span>
                                           <span>{msg.sentAt}</span>
                                         </div>
-                                        <div>{msg.text}</div>
+                                        {msg.text && <div>{msg.text}</div>}
+                                        {msg.mediaUrl && (
+                                          <a
+                                            href={msg.mediaUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="mt-1.5 block"
+                                          >
+                                            {msg.mediaType?.startsWith("image/") ||
+                                            /\.(png|jpe?g|gif|webp)$/i.test(msg.mediaName || "") ? (
+                                              <img
+                                                src={msg.mediaUrl}
+                                                alt={msg.mediaName || "attachment"}
+                                                className="max-h-36 rounded-lg border border-slate-200 object-cover"
+                                              />
+                                            ) : (
+                                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-slate-200 text-blue-700 underline text-[11px]">
+                                                <Paperclip className="w-3 h-3" />
+                                                {msg.mediaName || "View Attachment"}
+                                              </span>
+                                            )}
+                                          </a>
+                                        )}
                                       </div>
                                     );
                                   })
                                 )}
                               </div>
-                              <div className="flex gap-1.5">
+                              {chatFile && (
+                                <div className="flex items-center justify-between px-2.5 py-1 rounded bg-blue-50 border border-blue-200 text-[11px] text-blue-900">
+                                  <span className="truncate">Attached: {chatFile.name}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setChatFile(null)}
+                                    className="ml-2 font-bold text-rose-600"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              )}
+                              <div className="flex gap-1.5 items-center">
+                                <label className="p-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 cursor-pointer text-slate-600" title="Attach image or file">
+                                  <Paperclip className="w-3.5 h-3.5" />
+                                  <input
+                                    type="file"
+                                    className="hidden"
+                                    onChange={(e) => setChatFile(e.target.files?.[0] || null)}
+                                  />
+                                </label>
                                 <input
                                   value={chatInput}
                                   onChange={(e) => setChatInput(e.target.value)}
@@ -3903,10 +4054,10 @@ export default function WorkChainApp() {
                                 />
                                 <button
                                   onClick={() => handleSendChatMessage(m.id)}
-                                  disabled={chatBusy || !chatInput.trim()}
+                                  disabled={chatBusy || (!chatInput.trim() && !chatFile)}
                                   className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold text-[11px] disabled:opacity-50"
                                 >
-                                  Send
+                                  {chatBusy ? "..." : "Send"}
                                 </button>
                               </div>
                             </div>
