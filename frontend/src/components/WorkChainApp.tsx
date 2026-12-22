@@ -371,6 +371,10 @@ export default function WorkChainApp() {
         body: JSON.stringify({ action: "register", address: userAddress, email }),
       }).catch(() => {});
     }
+    authFetch(`/api/faucet?address=${userAddress}`)
+      .then((r) => r.json())
+      .then((d) => setDropClaimed(Boolean(d?.claimed)))
+      .catch(() => {});
     authFetch("/api/admin")
       .then((r) => r.json())
       .then((d) => {

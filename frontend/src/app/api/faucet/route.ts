@@ -16,6 +16,23 @@ import { MOCK_USDC_ABI } from "@/contracts/abis";
 
 const ONE_TIME_DROP_USDC = 1000;
 
+export async function GET(req: NextRequest) {
+  const address = req.nextUrl.searchParams.get("address") || "";
+  if (!address || !isAddress(address)) {
+    return NextResponse.json({ ok: true, claimed: false });
+  }
+  try {
+    const verified = await verifyPrivyUserOwnsAddress(req, address);
+    const claims = await readClaims();
+    const claimed =
+      claims.users.includes(verified.userId) ||
+      claims.addresses.includes(address.toLowerCase());
+    return NextResponse.json({ ok: true, claimed });
+  } catch {
+    return NextResponse.json({ ok: true, claimed: false });
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
