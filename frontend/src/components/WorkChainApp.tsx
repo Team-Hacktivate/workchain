@@ -662,6 +662,12 @@ export default function WorkChainApp() {
 
   useEffect(() => {
     refreshChainData();
+    const timer = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        refreshChainData();
+      }
+    }, 8000);
+    return () => clearInterval(timer);
   }, [refreshChainData]);
 
   // Auto-sponsor gas on login
@@ -2332,11 +2338,27 @@ export default function WorkChainApp() {
                           <div className="text-[11px] font-mono text-slate-600">
                             Client: {shortAddr(m.client)} → Worker: {shortAddr(m.worker)}
                           </div>
-                          {m.deliverableUri && (
-                            <div className="text-[11px] font-mono text-blue-700 truncate">
-                              Deliverable: {m.deliverableUri}
-                            </div>
-                          )}
+                          {m.deliverableUri && (() => {
+                            const href = m.deliverableUri.startsWith("ipfs://")
+                              ? `https://gateway.pinata.cloud/ipfs/${m.deliverableUri.slice(7)}`
+                              : /^https?:\/\//i.test(m.deliverableUri)
+                              ? m.deliverableUri
+                              : null;
+                            return href ? (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="block text-[11px] font-mono text-blue-700 underline truncate"
+                              >
+                                Deliverable: {m.deliverableUri}
+                              </a>
+                            ) : (
+                              <div className="text-[11px] font-mono text-blue-700 truncate">
+                                Deliverable: {m.deliverableUri}
+                              </div>
+                            );
+                          })()}
                           <div className="flex flex-wrap gap-2 pt-1">
                             <button
                               onClick={() => handleAdminResolveDispute(m.id, true)}
@@ -2690,11 +2712,27 @@ export default function WorkChainApp() {
                                 <div className="text-[11px] text-slate-500 font-mono">
                                   Worker: {shortAddr(m.worker)}
                                 </div>
-                                {m.deliverableUri && (
-                                  <div className="text-[11px] text-blue-700 font-mono truncate">
-                                    Deliverable: {m.deliverableUri}
-                                  </div>
-                                )}
+                                {m.deliverableUri && (() => {
+                                  const href = m.deliverableUri.startsWith("ipfs://")
+                                    ? `https://gateway.pinata.cloud/ipfs/${m.deliverableUri.slice(7)}`
+                                    : /^https?:\/\//i.test(m.deliverableUri)
+                                    ? m.deliverableUri
+                                    : null;
+                                  return href ? (
+                                    <a
+                                      href={href}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="block text-[11px] text-blue-700 font-mono underline truncate"
+                                    >
+                                      Deliverable: {m.deliverableUri}
+                                    </a>
+                                  ) : (
+                                    <div className="text-[11px] text-blue-700 font-mono truncate">
+                                      Deliverable: {m.deliverableUri}
+                                    </div>
+                                  );
+                                })()}
                                 {(m.status === "Funded" ||
                                   m.status === "Submitted" ||
                                   m.status === "Disputed") && (
