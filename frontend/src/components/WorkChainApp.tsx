@@ -39,6 +39,8 @@ import {
   PauseCircle,
   MessageSquare,
   Paperclip,
+  Copy,
+  Check,
 } from "lucide-react";
 import addresses from "@/contracts/addresses.json";
 import {
@@ -83,6 +85,41 @@ const VENDOR_BY_ADDR: Record<string, string> = Object.fromEntries(
 function shortAddr(a?: string) {
   if (!a || a.length < 10) return a || "";
   return `${a.slice(0, 6)}...${a.slice(-4)}`;
+}
+
+function CopyAddress({
+  address,
+  full = false,
+  className = "",
+}: {
+  address?: string;
+  full?: boolean;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  if (!address) return null;
+  const handleCopy = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    navigator.clipboard?.writeText(address).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={`Copy ${address}`}
+      className={`inline-flex items-center gap-1 font-mono hover:text-blue-700 transition cursor-pointer ${className}`}
+    >
+      <span>{full ? address : shortAddr(address)}</span>
+      {copied ? (
+        <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+      ) : (
+        <Copy className="w-3 h-3 opacity-60 hover:opacity-100 shrink-0" />
+      )}
+    </button>
+  );
 }
 
 function tierName(t: number) {
@@ -2315,14 +2352,21 @@ export default function WorkChainApp() {
             <div className="text-[11px] text-slate-500 truncate">
               {user?.email?.address || user?.google?.email || "Signed In"}
             </div>
-            <a
-              href={`${BASESCAN_ADDR_URL}${userAddress}`}
-              target="_blank"
-              rel="noreferrer"
-              className="font-mono text-xs font-bold text-blue-700 hover:underline inline-flex items-center gap-1"
-            >
-              {shortAddr(userAddress)} <ExternalLink className="w-3 h-3" />
-            </a>
+            <div className="flex items-center justify-between gap-2">
+              <CopyAddress
+                address={userAddress}
+                className="text-xs font-bold text-slate-900"
+              />
+              <a
+                href={`${BASESCAN_ADDR_URL}${userAddress}`}
+                target="_blank"
+                rel="noreferrer"
+                title="View on BaseScan"
+                className="text-blue-700 hover:text-blue-900 shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
           </div>
           <button
             onClick={logout}
@@ -2528,8 +2572,11 @@ export default function WorkChainApp() {
                               Disputed · ${m.amountUsdc} USDC
                             </span>
                           </div>
-                          <div className="text-[11px] font-mono text-slate-600">
-                            Client: {shortAddr(m.client)} → Worker: {shortAddr(m.worker)}
+                          <div className="text-[11px] font-mono text-slate-600 flex flex-wrap items-center gap-1">
+                            <span>Client:</span>
+                            <CopyAddress address={m.client} />
+                            <span>→ Worker:</span>
+                            <CopyAddress address={m.worker} />
                           </div>
                           {m.deliverableUri && (() => {
                             const href = m.deliverableUri.startsWith("ipfs://")
@@ -2850,8 +2897,10 @@ export default function WorkChainApp() {
                         <div className="font-bold text-slate-900">
                           #{m.id} · {m.title}
                         </div>
-                        <div className="text-[11px] font-mono text-slate-500">
-                          {shortAddr(m.client)} → {shortAddr(m.worker)}
+                        <div className="text-[11px] font-mono text-slate-500 flex flex-wrap items-center gap-1">
+                          <CopyAddress address={m.client} />
+                          <span>→</span>
+                          <CopyAddress address={m.worker} />
                         </div>
                       </div>
                       <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-semibold">
@@ -3105,8 +3154,9 @@ export default function WorkChainApp() {
                                         className="p-2.5 rounded bg-white border border-slate-200 flex items-center justify-between gap-2"
                                       >
                                         <div>
-                                          <div className="font-mono font-bold text-slate-900">
-                                            {shortAddr(a.address)} · {tierName(a.tier)}
+                                          <div className="font-mono font-bold text-slate-900 flex items-center gap-1.5">
+                                            <CopyAddress address={a.address} />
+                                            <span>· {tierName(a.tier)}</span>
                                           </div>
                                           <div className="text-slate-500">{a.note}</div>
                                         </div>
@@ -3164,8 +3214,9 @@ export default function WorkChainApp() {
                                     {m.status} · ${m.amountUsdc}
                                   </span>
                                 </div>
-                                <div className="text-[11px] text-slate-500 font-mono">
-                                  Worker: {shortAddr(m.worker)}
+                                <div className="text-[11px] text-slate-500 font-mono flex items-center gap-1">
+                                  <span>Worker:</span>
+                                  <CopyAddress address={m.worker} />
                                 </div>
                                 {m.deliverableUri && (() => {
                                   const href = m.deliverableUri.startsWith("ipfs://")
@@ -3562,14 +3613,21 @@ export default function WorkChainApp() {
                       </div>
                       <div className="flex justify-between gap-2">
                         <span className="text-slate-500">Wallet</span>
-                        <a
-                          href={`${BASESCAN_ADDR_URL}${userAddress}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="font-mono text-blue-700 underline truncate"
-                        >
-                          {userAddress}
-                        </a>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <CopyAddress
+                            address={userAddress}
+                            className="font-bold text-blue-700"
+                          />
+                          <a
+                            href={`${BASESCAN_ADDR_URL}${userAddress}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="View on BaseScan"
+                            className="text-blue-700 hover:text-blue-900 shrink-0"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
                       </div>
                       <div className="flex justify-between gap-2">
                         <span className="text-slate-500">Balance</span>
@@ -3885,8 +3943,11 @@ export default function WorkChainApp() {
                           {m.status} · ${m.amountUsdc}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 font-mono">
-                        Client: {shortAddr(m.client)} → Worker: {shortAddr(m.worker)}
+                      <div className="text-[11px] text-slate-500 font-mono flex flex-wrap items-center gap-1">
+                        <span>Client:</span>
+                        <CopyAddress address={m.client} />
+                        <span>→ Worker:</span>
+                        <CopyAddress address={m.worker} />
                       </div>
                       {m.deliverableUri && (() => {
                         const safeHref = m.deliverableUri.startsWith("ipfs://")
@@ -4144,8 +4205,8 @@ export default function WorkChainApp() {
                             <span className="font-bold text-slate-900">
                               {r.paymentType} · ${r.amountUsdc}
                             </span>{" "}
-                            <span className="text-slate-500">
-                              ({shortAddr(r.payer)} → {shortAddr(r.recipient)}) · {r.memo}
+                            <span className="text-slate-500 inline-flex flex-wrap items-center gap-1">
+                              (<CopyAddress address={r.payer} /> → <CopyAddress address={r.recipient} />) · {r.memo}
                             </span>
                           </div>
                           {r.txHash && (
