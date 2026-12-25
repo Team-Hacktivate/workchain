@@ -800,7 +800,8 @@ export default function WorkChainApp() {
         );
       }
 
-      // Read recent PaymentReceipt events on Base Sepolia (keep <= 2000 blocks for public RPC limits)
+      // Read recent PaymentReceipt events on Base Sepolia + persisted Redis tips
+      let chainReceipts: typeof onchainReceipts = [];
       try {
         const latestBlock = await publicClient.getBlockNumber();
         const fromBlock = latestBlock > BigInt(2000) ? latestBlock - BigInt(2000) : BigInt(0);
@@ -812,8 +813,8 @@ export default function WorkChainApp() {
           fromBlock,
           toBlock: "latest",
         });
-        const parsedReceipts = logs
-          .slice(-12)
+        chainReceipts = logs
+          .slice(-20)
           .reverse()
           .map((l) => ({
             txHash: l.transactionHash || "",
@@ -823,10 +824,30 @@ export default function WorkChainApp() {
             paymentType: l.args.paymentType || "PAYMENT",
             memo: l.args.memo || "",
           }));
-        setOnchainReceipts(parsedReceipts);
       } catch {
         // Ignore log range limits on public RPC
       }
+
+      let storedTips: typeof onchainReceipts = [];
+      try {
+        const tRes = await fetch("/api/creator");
+        if (tRes.ok) {
+          const tData = await tRes.json();
+          if (Array.isArray(tData.tips)) storedTips = tData.tips;
+        }
+      } catch {
+        // Ignore
+      }
+
+      const mergedReceipts: typeof onchainReceipts = [];
+      const seenHashes = new Set<string>();
+      for (const item of [...chainReceipts, ...storedTips]) {
+        const h = (item.txHash || "").toLowerCase();
+        if (h && seenHashes.has(h)) continue;
+        if (h) seenHashes.add(h);
+        mergedReceipts.push(item);
+      }
+      setOnchainReceipts(mergedReceipts.slice(0, 50));
 
       try {
         const cRes = await authFetch("/api/chat");
@@ -1349,6 +1370,19 @@ export default function WorkChainApp() {
         args: [tipRecipient as Address, units, tipMemo],
       });
       await publicClient.waitForTransactionReceipt({ hash: txHash });
+      authFetch("/api/creator", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "recordTip",
+          txHash,
+          payer: userAddress,
+          recipient: tipRecipient,
+          amountUsdc: tipAmount,
+          paymentType: tipIsSub ? "SUBSCRIPTION" : "TIP",
+          memo: tipMemo,
+        }),
+      }).catch(() => {});
       await refreshChainData();
       notifyUser(
         tipRecipient,

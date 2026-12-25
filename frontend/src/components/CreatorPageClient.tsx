@@ -78,6 +78,13 @@ export default function CreatorPageClient({ creatorAddress }: { creatorAddress: 
 
   const loadCreatorData = useCallback(async () => {
     if (!validAddress) return;
+    let storedTips: Array<{
+      txHash: string;
+      payer: string;
+      amountUsdc: string;
+      paymentType: string;
+      memo: string;
+    }> = [];
     try {
       const pRes = await fetch(`/api/creator?address=${creatorAddress}`);
       if (pRes.ok) {
@@ -86,14 +93,18 @@ export default function CreatorPageClient({ creatorAddress }: { creatorAddress: 
           setProfile(pData.profile);
           setTipAmount((prev) => (prev === 10 ? pData.profile.defaultTipUsdc || 10 : prev));
         }
+        if (Array.isArray(pData.tips)) {
+          storedTips = pData.tips;
+        }
       }
     } catch {
       // Ignore
     }
 
+    let chainTips: typeof storedTips = [];
     try {
       const latestBlock = await publicClient.getBlockNumber();
-      const fromBlock = latestBlock > BigInt(4000) ? latestBlock - BigInt(4000) : BigInt(0);
+      const fromBlock = latestBlock > BigInt(2000) ? latestBlock - BigInt(2000) : BigInt(0);
       const logs = await publicClient.getLogs({
         address: addresses.WorkPayRouter as Address,
         event: parseAbiItem(
@@ -104,26 +115,31 @@ export default function CreatorPageClient({ creatorAddress }: { creatorAddress: 
         toBlock: "latest",
       });
 
-      let sum = BigInt(0);
-      const list = logs
+      chainTips = logs
         .slice()
         .reverse()
-        .map((l) => {
-          const amt = l.args.amount || BigInt(0);
-          sum += amt;
-          return {
-            txHash: l.transactionHash || "",
-            payer: l.args.payer || "",
-            amountUsdc: Number(formatUnits(amt, 6)).toFixed(2),
-            paymentType: l.args.paymentType || "TIP",
-            memo: l.args.memo || "",
-          };
-        });
-      setTotalReceived(Number(formatUnits(sum, 6)).toFixed(2));
-      setReceipts(list.slice(0, 15));
+        .map((l) => ({
+          txHash: l.transactionHash || "",
+          payer: l.args.payer || "",
+          amountUsdc: Number(formatUnits(l.args.amount || BigInt(0), 6)).toFixed(2),
+          paymentType: l.args.paymentType || "TIP",
+          memo: l.args.memo || "",
+        }));
     } catch {
       // Ignore log error
     }
+
+    const merged: typeof storedTips = [];
+    const seen = new Set<string>();
+    for (const item of [...chainTips, ...storedTips]) {
+      const k = item.txHash.toLowerCase();
+      if (k && seen.has(k)) continue;
+      if (k) seen.add(k);
+      merged.push(item);
+    }
+    const total = merged.reduce((acc, r) => acc + (Number(r.amountUsdc) || 0), 0);
+    setTotalReceived(total.toFixed(2));
+    setReceipts(merged.slice(0, 15));
 
     if (userAddress) {
       try {
@@ -196,6 +212,22 @@ export default function CreatorPageClient({ creatorAddress }: { creatorAddress: 
       try {
         const token = await getAccessToken();
         if (token) {
+          await fetch("/api/creator", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              action: "recordTip",
+              txHash,
+              payer: userAddress,
+              recipient: creatorAddress,
+              amountUsdc: amt,
+              paymentType: isSub ? "SUBSCRIPTION" : "TIP",
+              memo,
+            }),
+          });
           await fetch("/api/notify", {
             method: "POST",
             headers: {
