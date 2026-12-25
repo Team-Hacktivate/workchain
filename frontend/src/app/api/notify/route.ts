@@ -7,13 +7,63 @@ import { isAddress } from "viem";
 import { verifyPrivyRequest, verifyPrivyUserOwnsAddress } from "@/lib/server-chain";
 
 const EMAILS_FILE = path.join(os.tmpdir(), "workchain-emails.json");
+const WELCOMED_FILE = path.join(os.tmpdir(), "workchain-welcomed.json");
 const REDIS_KEY = "workchain:emails:v1";
+const WELCOMED_REDIS_KEY = "workchain:welcomed:v1";
 const REDIS_URL =
   process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
 const REDIS_TOKEN =
   process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "";
 
 type EmailMap = Record<string, string>;
+
+async function readWelcomed(): Promise<string[]> {
+  if (REDIS_URL && REDIS_TOKEN) {
+    try {
+      const res = await fetch(`${REDIS_URL.replace(/\/$/, "")}/get/${WELCOMED_REDIS_KEY}`, {
+        headers: { Authorization: `Bearer ${REDIS_TOKEN}` },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.result === "string") {
+          let parsed: unknown = JSON.parse(data.result);
+          if (typeof parsed === "string") parsed = JSON.parse(parsed);
+          if (Array.isArray(parsed)) return parsed as string[];
+        }
+      }
+    } catch {
+      // Fallback
+    }
+  }
+  try {
+    if (fs.existsSync(WELCOMED_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(WELCOMED_FILE, "utf8"));
+      if (Array.isArray(raw)) return raw;
+    }
+  } catch {
+    // Empty
+  }
+  return [];
+}
+
+async function writeWelcomed(list: string[]) {
+  if (REDIS_URL && REDIS_TOKEN) {
+    await fetch(REDIS_URL.replace(/\/$/, ""), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${REDIS_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["SET", WELCOMED_REDIS_KEY, JSON.stringify(list)]),
+    });
+  }
+  try {
+    fs.writeFileSync(WELCOMED_FILE, JSON.stringify(list, null, 2));
+  } catch {
+    // Ignore
+  }
+}
 
 async function readEmailMap(): Promise<EmailMap> {
   if (REDIS_URL && REDIS_TOKEN) {
@@ -288,11 +338,19 @@ export async function POST(req: NextRequest) {
       }
 
       const map = await readEmailMap();
-      const isNewUser = !map[address.toLowerCase()];
-      map[address.toLowerCase()] = email;
+      const welcomed = await readWelcomed();
+      const addrLower = address.toLowerCase();
+      const alreadyWelcomed =
+        Boolean(map[addrLower]) ||
+        welcomed.includes(addrLower) ||
+        welcomed.includes(email);
+
+      map[addrLower] = email;
       await writeEmailMap(map);
 
-      if (isNewUser) {
+      if (!alreadyWelcomed) {
+        const nextWelcomed = Array.from(new Set([...welcomed, addrLower, email]));
+        await writeWelcomed(nextWelcomed);
         const shortAddr = shortWallet(address);
         await sendEmail({
           to: email,
@@ -318,7 +376,7 @@ export async function POST(req: NextRequest) {
         }).catch(() => {});
       }
 
-      return NextResponse.json({ ok: true, isNewUser });
+      return NextResponse.json({ ok: true, isNewUser: !alreadyWelcomed });
     }
 
     if (action === "send") {
