@@ -1,14 +1,51 @@
 # WorkChain
 
-**The AI-Vetted Global Talent, Creator & Financial OS** — built on **Base Sepolia** for **ChainShift 2026: Web3 Hackathon (PS-06 Open Track)**.
+**The Global Talent, Creator & Onchain Financial OS** — live on **Base Sepolia** (`chainId: 84532`).
 
-WorkChain unifies all five core Web3 primitives into one end-to-end platform for anyone earning online (developers, designers, therapists, tutors, writers, consultants, artists, and creators):
+**Live App:** https://www.useworkchain.online
 
-1. **Seedless Onboarding (`ERC-4337`)**: Email sign-up with embedded smart accounts and gas-sponsored transactions (< 60s to first action).
-2. **AI Vetting & Portable ZK Credentials (`ZKCredentialVerifier.sol`)**: Trusted issuer signs off-chain score; user generates a client-side ZK proof (`tier >= threshold`) verified onchain against the Issuer Registry without exposing raw PII.
-3. **Upfront Milestone Escrow, Moderator Arbitration & Creator Tips (`WorkPayRouter.sol`)**: Clients lock milestone USDC upfront before work starts; if a client stalls approval, a moderator verifies deliverables and releases funds. Also supports direct gasless fan tips and subscriptions.
-4. **Invoice & Royalty RWA Pool (`InvoiceRWAPool.sol`)**: Tokenizes EIP-712 client-authorized invoices, retainers, and future creator royalties with ZK-tiered discount pricing and a **15% first-loss reserve buffer**. *(Note: Testnet demo uses clearly labeled simulated invoices and repayments.)*
-5. **AI Ops Agent Vault (`AgentGuardrailVault.sol`)**: Autonomous agent wallet enforcing vendor allowlists, per-tx/daily spending caps, and a human-in-the-loop approval queue above threshold.
+WorkChain brings hiring, private skill verification, upfront escrow payments, creator monetization, early invoice cash-out, and guardrail-enforced AI operations into one unified Web3 workspace for developers, designers, writers, consultants, online therapists, artists, creators, clients, and investors.
+
+---
+
+## Key Features
+
+### 1. Seedless Onboarding & Sponsored Gas
+- **Email, Google, or Wallet Sign-In** powered by Privy embedded wallets (no seed phrases required).
+- **Automatic Starter Gas** on Base Sepolia and a **one-time 1,000 MockUSDC starter drop** (enforced across sessions via Upstash Redis).
+
+### 2. CV-Backed AI Skill Vetting & Portable Badges (`ZKCredentialVerifier.sol`)
+- Workers select a profession track, answer domain questions, and upload their CV/Resume (PDF, image, or text) as proof.
+- Gemini AI evaluates the submission and issues a **Bronze (Tier 1)**, **Silver (Tier 2)**, or **Gold (Tier 3)** credential commitment verified onchain without exposing raw PII or CV contents.
+- Clients can verify any worker's onchain skill tiers on **Verify Talent** before hiring.
+
+### 3. Open Jobs Marketplace, Upfront Escrow & IPFS Deliverables (`WorkPayRouter.sol`)
+- **Post Open Jobs**: Clients post jobs for free; USDC only locks when hiring a selected applicant.
+- **Upfront Milestone Escrow**: 100% of milestone USDC locks in `WorkPayRouter` before work starts.
+- **IPFS Proof & Deliverables**: Workers attach files or links pinned to Pinata IPFS (`ipfs://...`), rendered as clickable verification links on Client and Admin cards.
+- **Live 8-Second Auto-Sync**: Workspaces stay synchronized automatically across Client, Worker, and Admin views.
+
+### 4. Milestone Chatbox with Media Sharing & 3-Way Dispute Arbitration
+- Built-in per-milestone chatbox connecting **Client**, **Worker**, and (when disputed) **Admin/Moderator**.
+- Supports inline **image previews and file attachments** pinned to Pinata IPFS.
+- Protected **Admin / Moderator Console** (`ADMIN_EMAIL` gated) for dispute resolution (`Release to Worker` / `Refund Client`), user moderation (**Flag / Ban / Unban**), and tier score management.
+
+### 5. Shareable Creator Pages & Zero-Cut Fan Support
+- Every creator gets a public shareable support page at `/creator/<0xAddress>` with customizable display name, bio, and default tip amount.
+- Displays live **Total Support Received** and **Recent Supporters** (merging Base Sepolia `PaymentReceipt` logs with persisted Redis records).
+- Supports one-time USDC tips and recurring subscriptions with **zero platform cut**.
+
+### 6. Early Cash-Out & Investor Advances (`InvoiceRWAPool.sol`)
+- Workers and creators can tokenize upcoming client invoices or royalty streams to receive **85% upfront** today, with **15% held in a first-loss safety reserve**.
+- Verified skill tiers directly reduce advance fee rates (**Gold 4%**, **Silver 6%**, **Bronze 8%**, **Unverified 12%**).
+- Any third-party investor or client can fund listed advances under **Fund Advances** to earn yield upon repayment (with default reserve recovery and tier slashing if a payer defaults past maturity).
+
+### 7. Guardrail-Enforced AI Ops Assistant (`AgentGuardrailVault.sol`)
+- Deposit USDC into a personal onchain vault with hard smart-contract limits: **Max Per Tx**, **Daily Limit**, **Approval Threshold**, and **Allowlisted Vendors**.
+- Instruct the agent in plain English (e.g., *"Pay $25 USDC to Figma"*); amounts above threshold pause automatically in **Pending Approvals** until manually approved.
+
+### 8. Branded Transactional Emails
+- Sends branded HTML + plain-text emails from `noreply@useworkchain.online` (via Resend or Gmail SMTP fallback) for one-time signup welcome, job applications, hires, deliverable submissions, payouts, tips, chat messages, and disputes.
 
 ---
 
@@ -28,7 +65,7 @@ WorkChain unifies all five core Web3 primitives into one end-to-end platform for
 
 ```text
 workchain/
-├── contracts/   # Hardhat + Solidity 0.8.28 (OpenZeppelin v5)
+├── contracts/                   # Hardhat + Solidity 0.8.28 (OpenZeppelin v5)
 │   ├── contracts/
 │   │   ├── MockUSDC.sol
 │   │   ├── ZKCredentialVerifier.sol
@@ -37,7 +74,16 @@ workchain/
 │   │   └── AgentGuardrailVault.sol
 │   ├── test/WorkChain.test.js
 │   └── scripts/deploy.js
-└── frontend/    # Next.js 15 + TypeScript + Tailwind CSS
+└── frontend/                    # Next.js 15 + TypeScript + Tailwind CSS + Viem + Privy
+    └── src/
+        ├── app/
+        │   ├── page.tsx                 # Landing page
+        │   ├── app/page.tsx             # Main WorkChain workspace
+        │   ├── creator/[address]/       # Public shareable Creator Support Page
+        │   └── api/                     # admin, agent, chat, creator, demo-actor, faucet, ipfs, jobs, notify, vet
+        └── components/
+            ├── WorkChainApp.tsx
+            └── CreatorPageClient.tsx
 ```
 
 ---
@@ -56,11 +102,14 @@ cp .env.example .env
 # Add your testnet DEPLOYER_PRIVATE_KEY (funded with Base Sepolia ETH)
 npm run deploy:sepolia
 ```
-Running `deploy:sepolia` automatically writes deployed contract addresses to `frontend/src/contracts/addresses.json`.
+Running `deploy:sepolia` writes deployed contract addresses to `frontend/src/contracts/addresses.json`.
 
 ### 2. Frontend
 ```bash
 cd frontend
+cp .env.example .env
+# Fill in DEPLOYER_PRIVATE_KEY, GEMINI_API_KEY, PRIVY_APP_ID, PRIVY_APP_SECRET,
+# PINATA_JWT, UPSTASH_REDIS_REST_URL/TOKEN, RESEND_API_KEY, ADMIN_EMAIL
 npm install
 npm run dev
 ```
